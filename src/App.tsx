@@ -9,6 +9,7 @@ import { useMediaQuery } from './hooks/useMediaQuery'
 import { useApp, type MobileTab } from './state/store'
 import { useYouTube } from './youtube/store'
 import { YouTubeMode } from './components/YouTubeMode'
+import { InstallButton, UpdateNotice } from './components/AppInstall'
 
 function ModeSwitch() {
   const mode = useYouTube((s) => s.mode)
@@ -47,6 +48,7 @@ function Header({ onHelp, onAudio }: { onHelp: () => void; onAudio: () => void }
       <button onClick={onAudio} disabled={!ready} data-testid="open-audio-settings" className="rounded-md border border-ink-600 px-2.5 py-1 text-xs text-ink-200 hover:bg-ink-700 disabled:opacity-40" title="Output devices and headphone cue">
         Audio
       </button>
+      <InstallButton />
       <button onClick={onHelp} className="hidden rounded-md border border-ink-600 px-2.5 py-1 text-xs text-ink-200 hover:bg-ink-700 sm:inline-block" title="Keyboard shortcuts">
         Shortcuts
       </button>
@@ -166,6 +168,7 @@ export default function App() {
       )}
       <StartOverlay />
       <Toasts />
+      <UpdateNotice />
       {help && <HelpDialog onClose={() => setHelp(false)} />}
       {audio && <AudioSettings onClose={() => setAudio(false)} />}
     </div>

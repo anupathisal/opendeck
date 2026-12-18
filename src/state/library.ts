@@ -13,6 +13,7 @@ import { decodeAudio, looksLikeAudio } from '../audio/decode'
 import type { DeckId } from '../audio/engine'
 import { DEFAULT_MIX, type MixSettings } from '../automix/plan'
 import { fillQueue, type QueueTrack } from '../queue/smartQueue'
+import { requestPersistentStorage } from '../pwa/install'
 import {
   addPlay, deletePlaylist, deleteTrack, getAnalysis, getBlob, getEdits, listPlaylists, listTracks,
   putAnalysis, putBlob, putPlaylist, putTrack, recentPlays,
@@ -190,6 +191,8 @@ export const useLibrary = create<LibraryState>()(
         },
 
         async addFiles(list) {
+          // Ask the browser not to clear stored songs when space runs low.
+          void requestPersistentStorage()
           const all = Array.from(list)
           const ok = all.filter((f) => looksLikeAudio(f.name, f.type))
           let added = 0
