@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
-import { decodeAudio, friendlyLoadError, looksLikeAudio } from '../audio/decode'
+import { decodeAudio, friendlyLoadError } from '../audio/decode'
 import { getEngine, peekEngine, type AudioEngine, type DeckId } from '../audio/engine'
 import type { CrossfaderCurve } from '../audio/crossfader'
 import type { KeyLockProvider, LoopRegion } from '../audio/deck'
@@ -16,6 +16,7 @@ import { ANALYSIS_VERSION } from '../analysis/analyze'
 import { MIN_KEY_CONFIDENCE, shortKeyName } from '../analysis/key'
 import { trackIdFromBytes } from '../analysis/trackId'
 import { clearEdits, getAnalysis, getEdits, patchEdits, putAnalysis } from '../storage/db'
+import { setQueueContext, useLibrary } from './library'
 
 export type DeckStatus = 'empty' | 'loading' | 'ready' | 'error'
 export type AnalysisStatus = 'none' | 'analysing' | 'done' | 'failed'
@@ -81,12 +82,6 @@ export interface OutputSettings {
   headphoneVolume: number
 }
 
-export interface LibraryTrack {
-  id: string
-  name: string
-  size: number
-  file: File
-}
 
 /** Waveform data lives outside React state: it is large and never changes after load. */
 export const deckPeaks: Record<DeckId, Peaks | null> = { A: null, B: null }
@@ -118,13 +113,11 @@ interface AppState {
   audioError: string | null
   decks: Record<DeckId, DeckState>
   mixer: MixerSettings
-  library: LibraryTrack[]
   mobileTab: MobileTab
   toasts: { id: number; text: string; kind: 'info' | 'error' }[]
 
   startAudio: () => Promise<void>
-  addFiles: (files: FileList | File[]) => void
-  removeTrack: (id: string) => void
+  addFiles: (files: FileList | File[]) => Promise<void>
   loadTrack: (deck: DeckId, trackId: string) => Promise<void>
   loadFile: (deck: DeckId, file: File) => Promise<void>
   togglePlay: (deck: DeckId) => void
@@ -133,6 +126,10 @@ interface AppState {
   seek: (deck: DeckId, seconds: number) => void
   setTempo: (deck: DeckId, pct: number) => void
   setTempoRange: (deck: DeckId, range: number) => void
+  /** Sets the tempo, widening the slider range if needed (Automix). */
+  setTempoWide: (deck: DeckId, pct: number) => void
+  /** Shows a crossfader position the engine is already automating (Automix). */
+  showCrossfader: (v: number) => void
   /** SYNC button: match tempo and beats to the other deck, or release sync. */
   toggleSync: (deck: DeckId) => void
   setKeyLock: (deck: DeckId, on: boolean) => Promise<void>
@@ -165,7 +162,6 @@ interface AppState {
 }
 
 let toastSeq = 1
-let trackSeq = 1
 const loadTokens: Record<DeckId, number> = { A: 0, B: 0 }
 const keyLockHosts: Partial<Record<DeckId, KeyLockProvider>> = {}
 const otherDeck = (id: DeckId): DeckId => (id === 'A' ? 'B' : 'A')
@@ -213,9 +209,20 @@ export const useApp = create<AppState>()(
       const patchDeck = (id: DeckId, patch: Partial<DeckState>) =>
         set((s) => ({ decks: { ...s.decks, [id]: { ...s.decks[id], ...patch } } }))
 
+      const player0 = (id: DeckId) => peekEngine()?.decks[id]
+
+      /** Tells the play history whether this deck's track is playing. */
+      const noteSession = (id: DeckId) => {
+        const d = get().decks[id]
+        const p = player0(id)
+        if (!d.fileId || !p) return
+        useLibrary.getState().notePlayback(id, { id: d.fileId, name: d.title, duration: d.duration }, p.playing)
+      }
+
       const syncTransport = (id: DeckId) => {
         const d = peekEngine()?.decks[id]
         if (d) patchDeck(id, { playing: d.playing, cuePoint: d.cuePoint, loop: d.loop })
+        noteSession(id)
       }
 
       /** Echo time and filter LFO follow the deck's playing tempo. */
@@ -252,11 +259,14 @@ export const useApp = create<AppState>()(
         followTempo(otherDeck(deck))
       }
 
-      const analyse = async (deck: DeckId, token: number, bytes: ArrayBuffer, buffer: AudioBuffer) => {
+      const analyse = async (deck: DeckId, token: number, bytes: ArrayBuffer, buffer: AudioBuffer, file: File) => {
         try {
           const fileId = await trackIdFromBytes(bytes)
           if (token !== loadTokens[deck]) return
-          patchDeck(deck, { fileId })
+          patchDeck(deck, { fileId, trackId: fileId })
+          // Every played file joins the library (kept in this browser only), so history and Smart Queue know it.
+          void useLibrary.getState().ensureTrack(fileId, file, buffer.duration)
+          if (player0(deck)?.playing) noteSession(deck)
           const edits = await getEdits(fileId)
           const player = peekEngine()?.decks[deck]
           if (edits.cuePoint !== undefined && player && !player.playing && player.position === 0) {
@@ -275,6 +285,7 @@ export const useApp = create<AppState>()(
           }
           if (token !== loadTokens[deck]) return
           applyAnalysis(deck, a, edits)
+          useLibrary.getState().updateFromAnalysis(fileId, a, edits)
         } catch {
           if (token !== loadTokens[deck]) return
           patchDeck(deck, { analysis: 'failed' })
@@ -285,7 +296,10 @@ export const useApp = create<AppState>()(
       const saveGrid = (deck: DeckId, bpm: number, firstBeat: number) => {
         const d = get().decks[deck]
         patchDeck(deck, { bpm, firstBeat, gridEdited: true, analysis: d.analysis === 'failed' ? 'done' : d.analysis })
-        if (d.fileId) void patchEdits(d.fileId, { bpm, firstBeat })
+        if (d.fileId) {
+          void patchEdits(d.fileId, { bpm, firstBeat })
+          useLibrary.getState().patchEntry(d.fileId, { bpm, firstBeat })
+        }
         followTempo(deck)
         followTempo(otherDeck(deck))
       }
@@ -348,7 +362,6 @@ export const useApp = create<AppState>()(
         audioError: null,
         decks: { A: emptyDeck(), B: emptyDeck() },
         mixer: defaultMixer(),
-        library: [],
         mobileTab: 'A',
         toasts: [],
 
@@ -360,7 +373,10 @@ export const useApp = create<AppState>()(
               if (get().mixer.keyLock[id]) void applyKeyLock(engine, id, true)
             }
             for (const id of ['A', 'B'] as DeckId[]) {
-              engine.decks[id].onStop(() => syncTransport(id))
+              engine.decks[id].onStop((reason) => {
+                syncTransport(id)
+                if (reason === 'end') useLibrary.getState().endSession(id, true)
+              })
             }
             set({ audioReady: true, audioError: null })
           } catch (e) {
@@ -368,27 +384,18 @@ export const useApp = create<AppState>()(
           }
         },
 
-        addFiles(files) {
-          const list = Array.from(files)
-          const ok = list.filter((f) => looksLikeAudio(f.name, f.type))
-          const skipped = list.length - ok.length
+        async addFiles(files) {
+          const { skipped } = await useLibrary.getState().addFiles(files)
           if (skipped > 0) get().toast(`${skipped} file${skipped > 1 ? 's were' : ' was'} skipped: not audio.`, 'error')
-          set((s) => ({
-            library: [
-              ...s.library,
-              ...ok.map((file) => ({ id: `t${trackSeq++}`, name: file.name, size: file.size, file })),
-            ],
-          }))
-        },
-
-        removeTrack(id) {
-          set((s) => ({ library: s.library.filter((t) => t.id !== id) }))
         },
 
         async loadTrack(deck, trackId) {
-          const t = get().library.find((x) => x.id === trackId)
-          if (!t) return
-          await get().loadFile(deck, t.file)
+          const file = await useLibrary.getState().getFile(trackId)
+          if (!file) {
+            get().toast('That track\'s audio is no longer stored in this browser. Add the file again.', 'error')
+            return
+          }
+          await get().loadFile(deck, file)
           if (get().decks[deck].status === 'ready') patchDeck(deck, { trackId })
         },
 
@@ -398,6 +405,7 @@ export const useApp = create<AppState>()(
           if (!engine) return
           const token = ++loadTokens[deck]
           const player = engine.decks[deck]
+          useLibrary.getState().endSession(deck, false)
           player.eject()
           deckPeaks[deck] = null
           const prev = get().decks[deck]
@@ -413,7 +421,7 @@ export const useApp = create<AppState>()(
               status: 'ready', title: file.name.replace(/\.[^.]+$/, ''), duration: buffer.duration,
               playing: false, cuePoint: 0, error: null, analysis: 'analysing',
             })
-            await analyse(deck, token, bytes, buffer)
+            await analyse(deck, token, bytes, buffer, file)
           } catch (e) {
             if (token !== loadTokens[deck]) return
             const msg = friendlyLoadError(e)
@@ -488,6 +496,7 @@ export const useApp = create<AppState>()(
           followTempo(otherDeck(deck))
         },
         eject(deck) {
+          useLibrary.getState().endSession(deck, false)
           loadTokens[deck]++
           peekEngine()?.decks[deck].eject()
           deckPeaks[deck] = null
@@ -625,6 +634,14 @@ export const useApp = create<AppState>()(
           peekEngine()?.setCrossfader(v)
           set((s) => ({ mixer: { ...s.mixer, crossfader: v } }))
         },
+        showCrossfader(v) {
+          set((s) => ({ mixer: { ...s.mixer, crossfader: v } }))
+        },
+        setTempoWide(deck, pct) {
+          const range = rangeFor(pct, get().decks[deck].tempoRange) ?? 50
+          if (range !== get().decks[deck].tempoRange) patchDeck(deck, { tempoRange: range })
+          get().setTempo(deck, pct)
+        },
         setCurve(c) {
           peekEngine()?.setCrossfaderCurve(c)
           set((s) => ({ mixer: { ...s.mixer, curve: c } }))
@@ -700,3 +717,16 @@ export const useApp = create<AppState>()(
     },
   ),
 )
+
+/** What is playing now, for the Smart Queue: the audible deck's track and tempo. */
+setQueueContext(() => {
+  const { decks, mixer } = useApp.getState()
+  const playing = (['A', 'B'] as DeckId[]).filter((id) => decks[id].playing)
+  const main = playing.length === 2 ? (mixer.crossfader <= 0.5 ? 'A' : 'B') : playing[0]
+  const d = main ? decks[main] : null
+  return {
+    currentId: d?.fileId ?? null,
+    playingBpm: d && d.bpm > 0 ? d.bpm * (1 + d.tempoPct / 100) : 0,
+    exclude: (['A', 'B'] as DeckId[]).map((id) => decks[id].fileId).filter((x): x is string => !!x),
+  }
+})

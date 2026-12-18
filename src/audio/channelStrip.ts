@@ -123,6 +123,24 @@ export class ChannelStrip {
     else this.set(this.xfade.gain, gain)
   }
 
+  /** Automates the crossfade gain along `values` from `start` for `duration` seconds (Automix). */
+  automateCrossfadeGain(values: Float32Array, start: number, duration: number): void {
+    const p = this.xfade.gain
+    p.cancelScheduledValues(start)
+    p.setValueAtTime(values[0], start)
+    p.setValueCurveAtTime(values, start, duration)
+  }
+
+  /** Schedules an EQ band to move to `db` at context time `at`, over `ramp` seconds (Automix bass swap). */
+  scheduleEq(band: 'low' | 'mid' | 'high', db: number, at: number, ramp = 0.05): void {
+    const node = band === 'low' ? this.low : band === 'mid' ? this.mid : this.high
+    const v = Math.min(EQ_MAX_DB, Math.max(EQ_MIN_DB, db))
+    const p = node.gain
+    p.cancelScheduledValues(at)
+    p.setValueAtTime(p.value, at)
+    p.linearRampToValueAtTime(v, at + Math.max(0.001, ramp))
+  }
+
   setCue(on: boolean): void {
     this.setNow(this.cueSend.gain, on ? 1 : 0)
   }
