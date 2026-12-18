@@ -124,6 +124,11 @@ function HelpDialog({ onClose }: { onClose: () => void }) {
             <div key={k} className="contents"><dt className="font-mono text-white">{k}</dt><dd className="text-ink-400">{v}</dd></div>
           ))}
         </dl>
+        <p className="mt-4 text-xs text-ink-400" data-testid="about">
+          OpenDeck {__APP_VERSION__} · MIT licence ·{' '}
+          <a className="underline" href="https://github.com/anupathisal/opendeck" target="_blank" rel="noreferrer">Source code</a> ·{' '}
+          <a className="underline" href={`${import.meta.env.BASE_URL}third-party-licenses.txt`} target="_blank" rel="noreferrer">Third-party licences</a>
+        </p>
         <button onClick={onClose} className="mt-5 w-full rounded-lg bg-ink-700 py-2 text-sm text-white">Close</button>
       </div>
     </div>

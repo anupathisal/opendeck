@@ -2,10 +2,12 @@
 
 An open-source, local-first two-deck DJ studio that runs in your browser.
 
-> **Status: early development (Milestones 1 to 9 of 10).** Local-file playback, the mixer, waveforms, BPM, beat grids, key estimation, hot cues, loops, effects, brake, headphone cueing, beat sync, key lock, the library with playlists, favourites and history, Smart Queue, Automix, YouTube Mode installing it as an offline app and iPhone support work today.
-> The final security review and release docs (Milestone 10) are **not** done yet.
+**Version 1.0.0.** Try it at **<https://anupathisal.github.io/opendeck/>**, or install it as an app on your phone or computer. Your music never leaves your device.
 
-## What works now
+- **Full DJ Mode** mixes your own music files: waveforms, BPM, key, beat sync, key lock, EQ, effects, hot cues, loops, headphone cue, and Automix with a Smart Queue that keeps the beat going.
+- **YouTube Mode** plays YouTube videos in two official players with a volume fade (no audio processing, as YouTube requires).
+
+## Features
 
 - Two independent decks: load audio files (MP3, WAV, OGG, AAC/M4A, FLAC where the browser can decode them), play, pause, stop, cue, seek by clicking the waveform overview, elapsed / remaining / length timers.
 - Analysis in a background worker: BPM (70 to 180 by default), beat grid, and musical key with Camelot code. Keys are hidden when a track has no clear key (for example drums only). All values are estimates.
@@ -98,8 +100,18 @@ All in-house TypeScript under `src/analysis/`, MIT licensed, no AGPL or GPL code
 7. YouTube search and compliant embedded playback (done)
 8. PWA install and desktop packaging evaluation (done)
 9. iPhone optimisation and testing (done)
-10. Documentation, security review and open-source release
+10. Documentation, security review and open-source release (done)
+
+See [CHANGELOG.md](CHANGELOG.md) for what changed in each release.
+
+## Privacy and security
+
+OpenDeck has no server, no accounts and no tracking. Your music, library and YouTube key stay in your browser. The only outside services are YouTube's player and Google's YouTube Data API, and only in YouTube Mode. See [SECURITY.md](SECURITY.md) for how this is enforced and how to report a problem. If you host your own copy, [docs/privacy-policy-template.md](docs/privacy-policy-template.md) is a starting point for your privacy policy.
+
+## Contributing
+
+Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Licence
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE). The app also includes a few open-source packages, listed with their licences in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).

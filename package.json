@@ -1,7 +1,14 @@
 {
   "name": "opendeck",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.0.0",
+  "description": "Open-source, local-first two-deck DJ studio for the browser.",
+  "license": "MIT",
+  "homepage": "https://anupathisal.github.io/opendeck/",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/anupathisal/opendeck.git"
+  },
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -10,7 +17,9 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:e2e": "playwright test",
-    "typecheck": "tsc -b"
+    "typecheck": "tsc -b",
+    "licenses": "node scripts/third-party-licenses.mjs",
+    "licenses:check": "node scripts/third-party-licenses.mjs --check"
   },
   "dependencies": {
     "idb": "^8.0.4",
@@ -34,6 +43,5 @@
     "vite-plugin-pwa": "^2.0.0",
     "vitest": "^5.1.2",
     "workbox-window": "^7.4.1"
-  },
-  "license": "MIT"
+  }
 }

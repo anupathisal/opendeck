@@ -15,6 +15,7 @@ YouTube Mode can play a pasted YouTube link without any key. **Searching** YouTu
 A key used in a browser can be seen by anyone who inspects the page's network traffic, so limit what it can do. In **Credentials**, open the key and set:
 
 - **Application restrictions → Websites** (HTTP referrers), and add the address you use OpenDeck from, for example:
+  - `https://anupathisal.github.io/*` for the public OpenDeck site
   - `http://localhost:5173/*` for development
   - `https://your-domain.example/*` for your own deployment
 - **API restrictions → Restrict key → YouTube Data API v3** only.
