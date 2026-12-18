@@ -55,3 +55,25 @@ describe('alignBeats', () => {
     expect(beatsAt(pos, { bpm: 120, firstBeat: 0 }) % 1).toBeCloseTo(0.8, 9)
   })
 })
+
+describe('alignBeats reads both decks at one clock instant', () => {
+  it('uses positionAt(now) when given, so a clock step between reads cannot skew the jump', () => {
+    let clock = 0
+    // Both decks play at rate 1; the slave starts 0.1 s behind the master's beat phase.
+    const mk = (offset: number) => ({
+      position: 0, duration: 100, seeks: [] as number[],
+      positionAt(t: number) { return offset + t },
+      get pos() { return offset + clock },
+      seek(s: number) { this.seeks.push(s) },
+    })
+    const master = mk(10)
+    const slave = mk(9.9)
+    Object.defineProperty(master, 'position', { get: () => master.pos })
+    let reads = 0
+    Object.defineProperty(slave, 'position', { get: () => { reads++; return slave.pos } })
+    clock = 1
+    const corr = alignBeats(master, { bpm: 120, firstBeat: 0 }, slave, { bpm: 120, firstBeat: 0 }, 1, 1)
+    expect(corr).toBeCloseTo(0.1, 6)
+    expect(reads).toBe(1) // only for applying the jump
+  })
+})

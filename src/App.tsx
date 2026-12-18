@@ -10,6 +10,7 @@ import { useApp, type MobileTab } from './state/store'
 import { useYouTube } from './youtube/store'
 import { YouTubeMode } from './components/YouTubeMode'
 import { InstallButton, UpdateNotice } from './components/AppInstall'
+import { tryResume, useAudioRunState, useWakeLock } from './audio/lifecycle'
 
 function ModeSwitch() {
   const mode = useYouTube((s) => s.mode)
@@ -31,7 +32,7 @@ function ModeSwitch() {
 function Header({ onHelp, onAudio }: { onHelp: () => void; onAudio: () => void }) {
   const ready = useApp((s) => s.audioReady)
   return (
-    <header className="flex items-center gap-3 border-b border-ink-700 bg-ink-900 px-4 py-2.5">
+    <header className="flex items-center gap-3 border-b border-ink-700 bg-ink-900 px-4 py-2.5 pt-[max(0.625rem,env(safe-area-inset-top))]">
       <div className="flex items-center gap-2">
         <svg width="26" height="26" viewBox="0 0 32 32" aria-hidden="true">
           <circle cx="11" cy="16" r="9" fill="none" stroke={DECK_COLORS.A} strokeWidth="3" />
@@ -78,6 +79,22 @@ function StartOverlay() {
         </button>
         <p className="mt-4 text-xs text-ink-400">On iPhone, keep OpenDeck on screen: iOS pauses web audio in the background.</p>
       </div>
+    </div>
+  )
+}
+
+/** Shown when the phone paused the sound (a call, Siri, an alarm, another app). One tap restarts it. */
+function AudioPaused() {
+  const ready = useApp((s) => s.audioReady)
+  const state = useAudioRunState()
+  if (!ready || state === 'running' || state === 'none') return null
+  return (
+    <div className="fixed inset-x-0 top-0 z-50 flex justify-center p-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
+      <button data-testid="audio-resume" onClick={() => void tryResume()}
+        className="w-full max-w-md rounded-xl border border-amber-400/40 bg-amber-950 px-4 py-3 text-left text-sm text-amber-100 shadow-lg">
+        <strong className="block text-white">Sound is paused</strong>
+        Your device paused the audio (for example a call, Siri or another app). Tap here to continue.
+      </button>
     </div>
   )
 }
@@ -129,9 +146,12 @@ export default function App() {
   const desktop = useMediaQuery('(min-width: 1024px)')
   const show = (t: MobileTab) => (tab === t ? 'flex' : 'hidden')
   const mode = useYouTube((s) => s.mode)
+  const anyPlaying = useApp((s) => s.decks.A.playing || s.decks.B.playing)
+  // Keep the screen on while a deck plays: a locked iPhone stops web audio.
+  useWakeLock(mode === 'dj' && anyPlaying)
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="flex h-full flex-col pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
       <Header onHelp={() => setHelp(true)} onAudio={() => setAudio(true)} />
       {mode === 'youtube' ? (
         <YouTubeMode />
@@ -154,7 +174,7 @@ export default function App() {
             <div className={`${show('B')} flex-col`}><DeckPanel deck="B" /></div>
             <div className={`${show('library')} flex-col`}><LibraryPanel /></div>
           </main>
-          <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t border-ink-700 bg-ink-900 pb-[env(safe-area-inset-bottom)]" aria-label="Panels">
+          <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t border-ink-700 bg-ink-900 pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]" aria-label="Panels">
             {MOBILE_TABS.map((t) => (
               <button key={t.id} onClick={() => setTab(t.id)} aria-current={tab === t.id ? 'page' : undefined}
                 data-testid={`tab-${t.id}`}
@@ -167,6 +187,7 @@ export default function App() {
         </>
       )}
       <StartOverlay />
+      <AudioPaused />
       <Toasts />
       <UpdateNotice />
       {help && <HelpDialog onClose={() => setHelp(false)} />}

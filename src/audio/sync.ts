@@ -60,17 +60,21 @@ export function phaseErrorMs(masterPos: number, master: BeatGrid, masterRate: nu
 /** The deck operations alignment needs (DeckPlayer satisfies this). */
 export interface Seekable {
   readonly position: number
+  /** Position at a given audio-clock time, so two decks can be read at the same instant. */
+  positionAt?(ctxTime: number): number
   readonly duration: number
   seek(seconds: number): void
 }
 
 /** Jumps the slave by less than half a beat so its beats line up with the master's. Returns the jump in seconds. */
-export function alignBeats(master: Seekable, masterGrid: BeatGrid, slave: Seekable, slaveGrid: BeatGrid, multiple = 1): number {
-  const pos = slave.position
-  let corr = phaseCorrection(master.position, masterGrid, pos, slaveGrid, multiple)
+export function alignBeats(master: Seekable, masterGrid: BeatGrid, slave: Seekable, slaveGrid: BeatGrid, multiple = 1, now?: number): number {
+  const at = (d: Seekable) => (now !== undefined && d.positionAt ? d.positionAt(now) : d.position)
+  const pos = at(slave)
+  let corr = phaseCorrection(at(master), masterGrid, pos, slaveGrid, multiple)
   const beat = 60 / slaveGrid.bpm
   if (pos + corr < 0) corr += beat
   if (pos + corr >= slave.duration) return 0
-  if (Math.abs(corr) > 1e-5) slave.seek(pos + corr)
+  // The offset between the decks does not change while both play, so apply the jump to the latest position.
+  if (Math.abs(corr) > 1e-5) slave.seek(slave.position + corr)
   return corr
 }

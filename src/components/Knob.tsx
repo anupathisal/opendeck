@@ -1,4 +1,5 @@
 import { useRef } from 'react'
+import { useMediaQuery } from '../hooks/useMediaQuery'
 
 interface KnobProps {
   label: string
@@ -14,7 +15,10 @@ interface KnobProps {
 }
 
 /** Rotary knob: drag up/down, scroll, arrow keys; double-click resets. */
-export function Knob({ label, value, min, max, defaultValue, onChange, format, color = '#e5e7eb', size = 44, bipolar = true }: KnobProps) {
+export function Knob({ label, value, min, max, defaultValue, onChange, format, color = '#e5e7eb', size: sizeProp = 44, bipolar = true }: KnobProps) {
+  // Finger-sized on touch screens (Apple asks for at least 44 pt).
+  const coarse = useMediaQuery('(pointer: coarse)')
+  const size = coarse ? Math.max(sizeProp, 48) : sizeProp
   const drag = useRef<{ y: number; v: number } | null>(null)
   const span = max - min
   const clamp = (v: number) => Math.min(max, Math.max(min, v))

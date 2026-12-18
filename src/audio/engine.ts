@@ -1,4 +1,5 @@
 import { ChannelStrip } from './channelStrip'
+import { watchAudioContext } from './lifecycle'
 import { crossfaderGains, type CrossfaderCurve } from './crossfader'
 import { DeckPlayer } from './deck'
 
@@ -118,6 +119,7 @@ export async function getEngine(): Promise<AudioEngine> {
       }
     }
     shared = { ctx, engine: new AudioEngine(ctx) }
+    watchAudioContext(ctx)
     ;(window as unknown as { __opendeck?: unknown }).__opendeck = { engine: shared.engine }
   }
   if (shared.ctx.state !== 'running') await shared.ctx.resume()

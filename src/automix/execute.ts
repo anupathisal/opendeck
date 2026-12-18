@@ -29,13 +29,15 @@ export function scheduleTransition(engine: AudioEngine, outId: DeckId, inId: Dec
   const ctx = engine.ctx
   const out = engine.decks[outId]
   const inc = engine.decks[inId]
+  // Read the clock once: it can step between reads, which would shift the start.
   const now = ctx.currentTime
+  const outPos = out.positionAt(now)
   const lead = opt.lead ?? 0.06
   const rate = out.rate > 0 ? out.rate : 1
 
   // Outgoing track time at which to start: the plan's point, or the next beat if we are late.
   let at = plan.outStart
-  const earliest = out.position + lead * rate
+  const earliest = outPos + lead * rate
   if (at < earliest) {
     const g = opt.outGrid
     if (g && g.bpm > 0 && plan.beats > 0) {
@@ -45,7 +47,7 @@ export function scheduleTransition(engine: AudioEngine, outId: DeckId, inId: Dec
       at = earliest
     }
   }
-  const start = now + (at - out.position) / rate
+  const start = now + (at - outPos) / rate
   const duration = Math.max(0.05, (plan.outEnd - plan.outStart) / rate)
 
   inc.seek(plan.inStart)
