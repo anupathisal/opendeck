@@ -4,6 +4,8 @@ import { usePlayhead } from '../hooks/usePlayhead'
 import { formatTime } from '../lib/time'
 import { useApp } from '../state/store'
 import { WaveformOverview } from './WaveformOverview'
+import { ScrollingWaveform } from './ScrollingWaveform'
+import { GridControls } from './GridControls'
 import { DECK_COLORS } from '../lib/deckColors'
 
 
@@ -54,6 +56,24 @@ export function DeckPanel({ deck }: { deck: DeckId }) {
             {d.status === 'error' && <span className="text-red-400">{d.error}</span>}
           </p>
         </div>
+        {loaded && (
+          <div className="flex shrink-0 items-center gap-2 text-right">
+            <div title={d.bpm > 0 ? `Track BPM ${d.bpm.toFixed(2)}${d.gridEdited ? ' (edited)' : ''}. Confidence ${Math.round(d.bpmConfidence * 100)}%` : 'BPM unknown'}>
+              <div className="font-mono text-lg font-bold leading-none text-white tabular-nums" data-testid={`deck-${deck}-bpm`}>
+                {d.analysis === 'analysing' ? '...' : d.bpm > 0 ? (d.bpm * bpmFactor).toFixed(1) : '--'}
+              </div>
+              <div className="text-[10px] uppercase tracking-wider text-ink-400">
+                BPM{d.bpm > 0 && d.bpmConfidence < 0.25 && !d.gridEdited ? ' ?' : ''}
+              </div>
+            </div>
+            {d.camelot && (
+              <div className="rounded-md bg-ink-700 px-1.5 py-1 text-center leading-none" title={`Estimated key ${d.keyName} (Camelot ${d.camelot}). Key estimates can be wrong.`} data-testid={`deck-${deck}-key`}>
+                <div className="font-mono text-sm font-bold text-white">{d.camelot}</div>
+                <div className="text-[10px] text-ink-400">{d.keyName}</div>
+              </div>
+            )}
+          </div>
+        )}
         <input
           ref={fileInput}
           type="file"
@@ -80,6 +100,7 @@ export function DeckPanel({ deck }: { deck: DeckId }) {
         )}
       </header>
 
+      <ScrollingWaveform deck={deck} color={color} />
       <div className="relative">
         <WaveformOverview deck={deck} color={color} />
         {d.status === 'loading' && (
@@ -103,6 +124,8 @@ export function DeckPanel({ deck }: { deck: DeckId }) {
           <div className="text-white" data-testid={`deck-${deck}-duration`}>{formatTime(d.duration)}</div>
         </div>
       </div>
+
+      {loaded && <GridControls deck={deck} />}
 
       <div className="flex items-end gap-4">
         <div className="flex gap-2">

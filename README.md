@@ -2,12 +2,15 @@
 
 An open-source, local-first two-deck DJ studio that runs in your browser.
 
-> **Status: early development (Milestones 1 and 2 of 10).** Local-file playback and the mixer work today.
-> Beat detection, sync, effects, Automix, Smart Queue, playlists and YouTube Mode are on the roadmap below and are **not** built yet.
+> **Status: early development (Milestones 1 to 3 of 10).** Local-file playback, the mixer, waveforms, BPM, beat grids and key estimation work today.
+> Sync, loops, effects, Automix, Smart Queue, playlists and YouTube Mode are on the roadmap below and are **not** built yet.
 
 ## What works now
 
 - Two independent decks: load audio files (MP3, WAV, OGG, AAC/M4A, FLAC where the browser can decode them), play, pause, stop, cue, seek by clicking the waveform overview, elapsed / remaining / length timers.
+- Analysis in a background worker: BPM (70 to 180 by default), beat grid, and musical key with Camelot code. Keys are hidden when a track has no clear key (for example drums only). All values are estimates.
+- Scrolling three-band waveform (low, mid, high) with beat and bar markers, cue point and zoom; drag it to scrub. Overview waveform below it for seeking.
+- Fix the grid by hand: type a BPM, halve or double it, nudge the grid 10 ms, or put a beat at the playhead. Edits and cue points are saved per track on this device (IndexedDB) and come back when you load the same file again.
 - Tempo slider per deck (±4, 8, 16 or 50 %). Speed and pitch change together; key lock comes later.
 - Mixer: gain, 3-band EQ with full kill, one-knob low-pass / high-pass filter, channel volume faders, crossfader with smooth (constant-power), linear and sharp curves, master volume and level meter.
 - Library list for local files with filter, drag-and-drop onto decks.
@@ -37,6 +40,14 @@ npm run build        # production build in dist/
 
 If you already have Chrome installed you can skip the Playwright browser download with `CHROME_PATH=/path/to/chrome npm run test:e2e`.
 
+## How analysis works
+
+All in-house TypeScript under `src/analysis/`, MIT licensed, no AGPL or GPL code:
+
+- **Tempo:** spectral-flux onset envelope, autocorrelation for candidate tempos, then a fine search that scores how sharply onsets line up at each candidate period over the whole track. The beat phase is checked against low-frequency onsets so the grid locks to kicks rather than off-beat hi-hats.
+- **Key:** chromagram from spectral peaks between 65 Hz and 2.1 kHz, matched against Krumhansl-Kessler major and minor profiles.
+- Results are cached per file (by content hash) in IndexedDB.
+
 ## How audio is tested
 
 `tests/e2e/audio-output.spec.ts` renders the real engine in an `OfflineAudioContext` inside Chromium and measures the samples: bit-exact playback through a neutral channel, sample-accurate seek, pause and resume continuity, crossfader isolation (below -60 dB), EQ kills and filters (at least 20 dB), trim and fader levels, and tempo timing. `tests/e2e/app.spec.ts` checks real-time output through the master meter.
@@ -45,7 +56,7 @@ If you already have Chrome installed you can skip the Playwright browser downloa
 
 1. Two-deck UI (done)
 2. Local audio loading and playback (done)
-3. Scrolling waveforms, BPM detection, beat grids, key estimation
+3. Scrolling waveforms, BPM detection, beat grids, key estimation (done)
 4. Hot cues, loops, effects (echo, reverb, filter), brake, headphone cue output
 5. Sync: tempo match, phase alignment, pitch bend, key lock
 6. Automix (basic, beatmatched, intelligent), Smart Queue, playlists, history, favourites
