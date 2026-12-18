@@ -4,8 +4,17 @@ import { decodeAudio, friendlyLoadError, looksLikeAudio } from '../audio/decode'
 import { getEngine, peekEngine, type AudioEngine, type DeckId } from '../audio/engine'
 import type { CrossfaderCurve } from '../audio/crossfader'
 import { peaksFromBuffer, type Peaks } from '../audio/peaks'
+import type { TrackAnalysis } from '../analysis/analyze'
+import type { BandWaveform } from '../analysis/bands'
+import { analyzeBuffer } from '../analysis/client'
+import { anchorGridAt, nudgeGrid, rescaleGrid } from '../analysis/grid'
+import { ANALYSIS_VERSION } from '../analysis/analyze'
+import { MIN_KEY_CONFIDENCE, shortKeyName } from '../analysis/key'
+import { trackIdFromBytes } from '../analysis/trackId'
+import { clearEdits, getAnalysis, getEdits, patchEdits, putAnalysis } from '../storage/db'
 
 export type DeckStatus = 'empty' | 'loading' | 'ready' | 'error'
+export type AnalysisStatus = 'none' | 'analysing' | 'done' | 'failed'
 
 export interface DeckState {
   status: DeckStatus
@@ -17,6 +26,16 @@ export interface DeckState {
   tempoPct: number // -8..+8 (or range)
   tempoRange: number
   error: string | null
+  /** Content hash of the loaded file, used to save analysis and edits. */
+  fileId: string | null
+  analysis: AnalysisStatus
+  bpm: number // track's own BPM (detected or edited); 0 = unknown
+  detectedBpm: number
+  firstBeat: number
+  bpmConfidence: number
+  gridEdited: boolean
+  keyName: string | null // e.g. "Am"
+  camelot: string | null
 }
 
 export interface ChannelSettings {
@@ -43,12 +62,15 @@ export interface LibraryTrack {
   file: File
 }
 
-/** Waveform peaks live outside React state: they are large and never change after load. */
+/** Waveform data lives outside React state: it is large and never changes after load. */
 export const deckPeaks: Record<DeckId, Peaks | null> = { A: null, B: null }
+export const deckBands: Record<DeckId, BandWaveform | null> = { A: null, B: null }
 
 const emptyDeck = (): DeckState => ({
   status: 'empty', trackId: null, title: '', duration: 0, playing: false,
   cuePoint: 0, tempoPct: 0, tempoRange: 8, error: null,
+  fileId: null, analysis: 'none', bpm: 0, detectedBpm: 0, firstBeat: 0, bpmConfidence: 0,
+  gridEdited: false, keyName: null, camelot: null,
 })
 
 const defaultChannel = (): ChannelSettings => ({ trimDb: 0, low: 0, mid: 0, high: 0, filter: 0, volume: 0.8, cue: false })
@@ -81,6 +103,10 @@ interface AppState {
   setTempo: (deck: DeckId, pct: number) => void
   setTempoRange: (deck: DeckId, range: number) => void
   eject: (deck: DeckId) => void
+  setBpm: (deck: DeckId, bpm: number) => void
+  nudgeGrid: (deck: DeckId, seconds: number) => void
+  setGridHere: (deck: DeckId) => void
+  resetGrid: (deck: DeckId) => void
 
   setCrossfader: (v: number) => void
   setCurve: (c: CrossfaderCurve) => void
@@ -121,6 +147,51 @@ export const useApp = create<AppState>()(
       const syncTransport = (id: DeckId) => {
         const d = peekEngine()?.decks[id]
         if (d) patchDeck(id, { playing: d.playing, cuePoint: d.cuePoint })
+      }
+
+      const applyAnalysis = (deck: DeckId, a: TrackAnalysis, edits: Awaited<ReturnType<typeof getEdits>>) => {
+        deckBands[deck] = a.bands
+        const key = a.key && a.key.confidence >= MIN_KEY_CONFIDENCE ? a.key : null
+        const bpm = edits.bpm ?? a.tempo.bpm
+        const firstBeat = edits.firstBeat ?? a.tempo.firstBeat
+        patchDeck(deck, {
+          analysis: 'done', bpm, detectedBpm: a.tempo.bpm, firstBeat, bpmConfidence: a.tempo.confidence,
+          gridEdited: edits.bpm !== undefined || edits.firstBeat !== undefined,
+          keyName: key ? shortKeyName(key.tonic, key.mode) : null,
+          camelot: key?.camelot ?? null,
+        })
+      }
+
+      const analyse = async (deck: DeckId, token: number, bytes: ArrayBuffer, buffer: AudioBuffer) => {
+        try {
+          const fileId = await trackIdFromBytes(bytes)
+          if (token !== loadTokens[deck]) return
+          patchDeck(deck, { fileId })
+          const edits = await getEdits(fileId)
+          const player = peekEngine()?.decks[deck]
+          if (edits.cuePoint !== undefined && player && !player.playing && player.position === 0) {
+            player.cuePoint = edits.cuePoint
+            player.seek(edits.cuePoint)
+            patchDeck(deck, { cuePoint: edits.cuePoint })
+          }
+          let a = await getAnalysis(fileId)
+          if (!a || a.version !== ANALYSIS_VERSION) {
+            a = await analyzeBuffer(buffer)
+            void putAnalysis(fileId, a)
+          }
+          if (token !== loadTokens[deck]) return
+          applyAnalysis(deck, a, edits)
+        } catch {
+          if (token !== loadTokens[deck]) return
+          patchDeck(deck, { analysis: 'failed' })
+          get().toast('Beat and key analysis failed for this track. Playback still works, and you can type the BPM.', 'error')
+        }
+      }
+
+      const saveGrid = (deck: DeckId, bpm: number, firstBeat: number) => {
+        const d = get().decks[deck]
+        patchDeck(deck, { bpm, firstBeat, gridEdited: true, analysis: d.analysis === 'failed' ? 'done' : d.analysis })
+        if (d.fileId) void patchEdits(d.fileId, { bpm, firstBeat })
       }
 
       return {
@@ -177,18 +248,20 @@ export const useApp = create<AppState>()(
           const player = engine.decks[deck]
           player.eject()
           deckPeaks[deck] = null
-          patchDeck(deck, { ...emptyDeck(), status: 'loading', title: file.name, tempoRange: get().decks[deck].tempoRange })
+          const prev = get().decks[deck]
+          patchDeck(deck, { ...emptyDeck(), status: 'loading', title: file.name, tempoRange: prev.tempoRange, tempoPct: prev.tempoPct })
           try {
             const bytes = await file.arrayBuffer()
             const buffer = await decodeAudio(engine.ctx, bytes, file.name, file.type)
             if (token !== loadTokens[deck]) return // a newer load replaced this one
             player.load(buffer)
-            player.setRate(1)
+            player.setRate(1 + get().decks[deck].tempoPct / 100)
             deckPeaks[deck] = peaksFromBuffer(buffer, 1200)
             patchDeck(deck, {
               status: 'ready', title: file.name.replace(/\.[^.]+$/, ''), duration: buffer.duration,
-              playing: false, cuePoint: 0, error: null,
+              playing: false, cuePoint: 0, error: null, analysis: 'analysing',
             })
+            await analyse(deck, token, bytes, buffer)
           } catch (e) {
             if (token !== loadTokens[deck]) return
             const msg = friendlyLoadError(e)
@@ -208,6 +281,8 @@ export const useApp = create<AppState>()(
           if (!d?.buffer) return
           d.cue()
           syncTransport(deck)
+          const id = get().decks[deck].fileId
+          if (id && !d.playing) void patchEdits(id, { cuePoint: d.cuePoint })
         },
         stop(deck) {
           const d = peekEngine()?.decks[deck]
@@ -232,7 +307,35 @@ export const useApp = create<AppState>()(
           loadTokens[deck]++
           peekEngine()?.decks[deck].eject()
           deckPeaks[deck] = null
+          deckBands[deck] = null
           patchDeck(deck, { ...emptyDeck(), tempoRange: get().decks[deck].tempoRange })
+        },
+        setBpm(deck, bpm) {
+          const d = get().decks[deck]
+          if (!(bpm >= 20 && bpm <= 400) || d.status !== 'ready') return
+          const pivot = peekEngine()?.decks[deck].position ?? 0
+          const g = d.bpm > 0 ? rescaleGrid({ bpm: d.bpm, firstBeat: d.firstBeat }, bpm, pivot) : { bpm, firstBeat: 0 }
+          saveGrid(deck, Math.round(bpm * 100) / 100, g.firstBeat)
+        },
+        nudgeGrid(deck, seconds) {
+          const d = get().decks[deck]
+          if (!(d.bpm > 0)) return
+          const g = nudgeGrid({ bpm: d.bpm, firstBeat: d.firstBeat }, seconds)
+          saveGrid(deck, d.bpm, g.firstBeat)
+        },
+        setGridHere(deck) {
+          const d = get().decks[deck]
+          const pos = peekEngine()?.decks[deck].position
+          if (!(d.bpm > 0) || pos === undefined) return
+          saveGrid(deck, d.bpm, anchorGridAt({ bpm: d.bpm, firstBeat: d.firstBeat }, pos).firstBeat)
+        },
+        resetGrid(deck) {
+          const d = get().decks[deck]
+          if (!d.fileId) return
+          void clearEdits(d.fileId, ['bpm', 'firstBeat'])
+          void getAnalysis(d.fileId).then((a) => {
+            if (a && get().decks[deck].fileId === d.fileId) applyAnalysis(deck, a, {})
+          })
         },
 
         setCrossfader(v) {

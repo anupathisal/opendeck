@@ -72,7 +72,7 @@ export function WaveformOverview({ deck, color }: { deck: DeckId; color: string 
       ref={canvas}
       data-testid={`waveform-${deck}`}
       aria-label={`Deck ${deck} waveform. Click to seek.`}
-      className="h-20 w-full rounded-lg cursor-pointer"
+      className="h-12 w-full rounded-lg cursor-pointer"
       style={{ touchAction: 'none' }}
       onPointerDown={(e) => {
         dragging.current = true
