@@ -29,9 +29,9 @@ export default defineConfig({
     },
   ],
   projects: [
-    { name: 'desktop-chromium', testIgnore: /pwa\.spec/, use: { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 900 }, launchOptions } },
+    { name: 'desktop-chromium', testIgnore: /pwa\.spec|iphone\.spec/, use: { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 900 }, launchOptions } },
     { name: 'tablet-chromium', testMatch: /layout\.spec/, use: { viewport: { width: 820, height: 1180 }, hasTouch: true, launchOptions } },
-    { name: 'phone-chromium', testMatch: /layout\.spec/, use: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 3, launchOptions } },
+    { name: 'phone-chromium', testMatch: /layout\.spec|iphone\.spec/, use: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 3, launchOptions } },
     { name: 'pwa-chromium', testMatch: /pwa\.spec/, use: { ...devices['Desktop Chrome'], baseURL: 'http://localhost:5180', viewport: { width: 1440, height: 900 }, launchOptions } },
   ],
 })

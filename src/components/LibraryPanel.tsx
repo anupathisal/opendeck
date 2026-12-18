@@ -4,8 +4,9 @@ import { useLibrary, type LibraryEntry } from '../state/library'
 import { DECK_COLORS } from '../lib/deckColors'
 import { formatTime } from '../lib/time'
 import { AutomixPanel } from './AutomixPanel'
+import { isIOS, isStandalone } from '../pwa/install'
 
-type Tab = 'files' | 'automix' | 'playlists' | 'history' | 'youtube'
+type Tab = 'files' | 'automix' | 'playlists' | 'history'
 
 function TrackRow({ t, children }: { t: LibraryEntry; children?: React.ReactNode }) {
   const { loadTrack } = useApp.getState()
@@ -155,6 +156,8 @@ function History() {
 }
 
 export function LibraryPanel() {
+  const [ios] = useState(() => isIOS())
+  const [installed] = useState(() => isStandalone())
   const { addFiles } = useApp.getState()
   const warning = useLibrary((s) => s.storageWarning)
   const automixOn = useLibrary((s) => s.automix.on)
@@ -183,7 +186,6 @@ export function LibraryPanel() {
         {tabBtn('automix', 'Automix', automixOn ? 'on' : undefined)}
         {tabBtn('playlists', 'Playlists')}
         {tabBtn('history', 'History')}
-        {tabBtn('youtube', 'YouTube', 'M7')}
         <div className="flex-1" />
         <input ref={input} type="file" multiple accept="audio/*,.mp3,.wav,.flac,.ogg,.m4a,.aac,.opus" className="hidden" data-testid="library-file"
           onChange={(e) => { if (e.target.files) void addFiles(Array.from(e.target.files)); e.target.value = '' }} />
@@ -191,18 +193,19 @@ export function LibraryPanel() {
           Add files
         </button>
       </div>
+      {ios && !installed && (
+        <p className="rounded-md bg-ink-850 px-3 py-2 text-xs text-ink-400" data-testid="ios-storage-tip">
+          On iPhone and iPad, tap <strong className="text-ink-200">Install</strong> at the top to add OpenDeck to your Home Screen.
+          Safari may clear a website&rsquo;s saved songs after about a week without a visit; installed apps keep them.
+          Songs bought or downloaded in Apple Music can&rsquo;t be used (they are copy-protected): add files from the Files app.
+        </p>
+      )}
       {warning && <p className="rounded-md bg-amber-500/10 px-3 py-2 text-xs text-amber-200">{warning}</p>}
 
       {tab === 'files' && <Tracks />}
       {tab === 'automix' && <AutomixPanel />}
       {tab === 'playlists' && <Playlists />}
       {tab === 'history' && <History />}
-      {tab === 'youtube' && (
-        <p className="p-6 text-center text-sm text-ink-400">
-          YouTube search and URL loading are built in Milestone 7. YouTube Mode is a player, not a mixer:
-          YouTube's policies do not allow EQ, effects or beat sync on its audio.
-        </p>
-      )}
     </section>
   )
 }
