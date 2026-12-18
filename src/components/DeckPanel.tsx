@@ -17,7 +17,9 @@ const SHORTCUTS: Record<DeckId, { play: string; cue: string }> = {
 
 export function DeckPanel({ deck }: { deck: DeckId }) {
   const d = useApp((s) => s.decks[deck])
-  const { togglePlay, cue, stop, setTempo, setTempoRange, loadFile, eject, bend, brake } = useApp.getState()
+  const { togglePlay, cue, stop, setTempo, setTempoRange, loadFile, eject, bend, brake, toggleSync, setKeyLock } = useApp.getState()
+  const keyLock = useApp((s) => s.mixer.keyLock[deck])
+  const isMaster = useApp((s) => s.decks[deck === 'A' ? 'B' : 'A'].sync)
   const pos = usePlayhead(deck)
   const color = DECK_COLORS[deck]
   const fileInput = useRef<HTMLInputElement>(null)
@@ -178,7 +180,10 @@ export function DeckPanel({ deck }: { deck: DeckId }) {
 
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between text-[10px] uppercase tracking-wider text-ink-400">
-            <label htmlFor={`tempo-${deck}`}>Tempo</label>
+            <span className="flex items-center gap-2">
+              <label htmlFor={`tempo-${deck}`}>Tempo</label>
+              {isMaster && <span className="rounded bg-ink-700 px-1.5 py-0.5 text-[9px] font-bold text-white" data-testid={`deck-${deck}-master`} title="The other deck is synced to this one">MASTER</span>}
+            </span>
             <span className="font-mono text-xs normal-case text-white tabular-nums" data-testid={`deck-${deck}-tempo`}>
               {d.tempoPct > 0 ? '+' : ''}{d.tempoPct.toFixed(1)}%
             </span>
@@ -194,7 +199,7 @@ export function DeckPanel({ deck }: { deck: DeckId }) {
             disabled={!loaded}
             onChange={(e) => setTempo(deck, Number(e.target.value))}
             onDoubleClick={() => setTempo(deck, 0)}
-            title="Tempo (double-click to reset). Changes speed and pitch together until key lock arrives."
+            title={keyLock ? 'Tempo (double-click to reset). Key lock is on: the pitch stays the same.' : 'Tempo (double-click to reset). Speed and pitch change together; turn on KEY to keep the pitch.'}
           />
           <div className="flex items-center justify-between gap-2">
             <select
@@ -222,6 +227,29 @@ export function DeckPanel({ deck }: { deck: DeckId }) {
                 Reset
               </button>
             </div>
+          </div>
+          <div className="mt-2 flex items-center gap-1">
+            <button
+              disabled={!loaded}
+              onClick={() => toggleSync(deck)}
+              aria-pressed={d.sync}
+              data-testid={`deck-${deck}-sync`}
+              title={d.sync ? 'Synced to the other deck: tempo and beats follow it. Click to release.' : 'Sync: match the other deck\'s tempo and line up the beats'}
+              className="h-8 flex-1 rounded-md border text-xs font-bold disabled:opacity-30"
+              style={d.sync ? { background: color, borderColor: color, color: '#07090d' } : { borderColor: '#2c3342', color: '#c4cad6' }}
+            >
+              SYNC
+            </button>
+            <button
+              onClick={() => void setKeyLock(deck, !keyLock)}
+              aria-pressed={keyLock}
+              data-testid={`deck-${deck}-keylock`}
+              title={keyLock ? 'Key lock on: tempo changes keep the original pitch' : 'Key lock off: tempo changes also change the pitch'}
+              className="h-8 flex-1 rounded-md border text-xs font-bold"
+              style={keyLock ? { background: color, borderColor: color, color: '#07090d' } : { borderColor: '#2c3342', color: '#c4cad6' }}
+            >
+              KEY LOCK
+            </button>
           </div>
         </div>
       </div>
