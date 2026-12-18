@@ -339,8 +339,12 @@ export class DeckPlayer {
   }
 
   private reanchor(): void {
+    const now = this.ctx.currentTime
+    // Scheduled to start later (Automix): the start time and offset still hold, so a
+    // rate change before then must not move the anchor, or the position would run ahead.
+    if (this._playing && now < this.anchorCtxTime) return
     this.anchorOffset = this.position
-    this.anchorCtxTime = this.ctx.currentTime
+    this.anchorCtxTime = now
   }
 
   private stopSource(): void {
