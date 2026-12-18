@@ -92,8 +92,17 @@ export class DeckPlayer {
 
   /** Current playhead in seconds of track time. */
   get position(): number {
+    return this.positionAt(this.ctx.currentTime)
+  }
+
+  /**
+   * Playhead at a given context time. Use one time for several decks: the audio
+   * clock moves in steps of the device's buffer (often several milliseconds), and
+   * it can step between two reads of `position`.
+   */
+  positionAt(ctxTime: number): number {
     if (!this._playing) return this.anchorOffset
-    const dt = Math.max(0, this.ctx.currentTime - this.anchorCtxTime)
+    const dt = Math.max(0, ctxTime - this.anchorCtxTime)
     let raw: number
     if (this.braking) {
       // Linear rate ramp from startRate to 0: distance = r0 * (t - t^2 / 2T).

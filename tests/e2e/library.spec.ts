@@ -102,12 +102,14 @@ test('Automix plays the Smart Queue and beatmatches each transition', async ({ p
     const { phaseErrorMs } = await import('/src/audio/sync.ts')
     const e = (window as any).__opendeck.engine
     const s = useApp.getState().decks
+    const t = e.ctx.currentTime
     return {
       both: e.decks.A.playing && e.decks.B.playing,
       bpmA: s.A.bpm * (1 + s.A.tempoPct / 100),
       bpmB: s.B.bpm * (1 + s.B.tempoPct / 100),
-      err: phaseErrorMs(e.decks.A.position, { bpm: s.A.bpm, firstBeat: s.A.firstBeat }, e.decks.A.rate,
-        e.decks.B.position, { bpm: s.B.bpm, firstBeat: s.B.firstBeat }),
+      // Both positions at one audio-clock instant (the clock moves in device-buffer steps).
+      err: phaseErrorMs(e.decks.A.positionAt(t), { bpm: s.A.bpm, firstBeat: s.A.firstBeat }, e.decks.A.rate,
+        e.decks.B.positionAt(t), { bpm: s.B.bpm, firstBeat: s.B.firstBeat }),
       xf: useApp.getState().mixer.crossfader,
     }
   })
