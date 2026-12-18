@@ -130,3 +130,61 @@ test.describe('on iPhone', () => {
     await expect(help).toHaveCount(0)
   })
 })
+
+test('the Content Security Policy allows everything OpenDeck does, and nothing else', async ({ page }) => {
+  await page.addInitScript(() => {
+    ;(window as any).__csp = []
+    document.addEventListener('securitypolicyviolation', (e) => (window as any).__csp.push(`${e.violatedDirective} ${e.blockedURI}`))
+  })
+  // Stand-ins for YouTube's player script and the Data API (the test machine cannot reach them).
+  await page.route('https://www.youtube.com/iframe_api', (r) => r.fulfill({ contentType: 'text/javascript', body:
+    `window.YT={Player:class{constructor(el,o){const f=document.createElement('iframe');f.src='https://www.youtube.com/embed/x';el.replaceWith(f);this.f=f;setTimeout(()=>o.events.onReady(),5)}cueVideoById(){}setVolume(){}playVideo(){}pauseVideo(){}destroy(){this.f.remove()}getVideoData(){return{}}}};setTimeout(()=>onYouTubeIframeAPIReady(),0)` }))
+  await page.route('https://www.youtube.com/embed/**', (r) => r.fulfill({ contentType: 'text/html', body: '<p>player</p>' }))
+  await page.route('https://www.googleapis.com/youtube/v3/**', (r) => r.fulfill({ json: { items: [] } }))
+  await page.goto('/')
+  const csp = await page.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute('content')
+  expect(csp).toContain("script-src 'self' https://www.youtube.com")
+  expect(csp).toContain("object-src 'none'")
+
+  // Full DJ Mode: analysis worker, key-lock worklet, playback.
+  await page.getByTestId('start-audio').click()
+  await page.getByTestId('deck-A-file').setInputFiles(drums)
+  await expect(page.getByTestId('deck-A-bpm')).toHaveText('126.0', { timeout: 20000 })
+  await page.getByTestId('deck-A-keylock').click()
+  await expect.poll(() => page.evaluate(() => (window as any).__opendeck.engine.decks.A.keyLock)).toBe(true)
+  await page.getByTestId('deck-A-play').click()
+  // YouTube Mode: the player script, its iframes and a Data API search.
+  await page.getByTestId('mode-youtube').click()
+  await expect(page.locator('iframe[src^="https://www.youtube.com/embed/"]')).toHaveCount(2)
+  await page.getByTestId('yt-key-input').fill('AIzaTEST')
+  await page.getByTestId('yt-key-save').click()
+  await page.getByTestId('yt-search-input').fill('house')
+  await page.getByTestId('yt-search-btn').click()
+  await expect(page.getByTestId('yt-message')).toHaveText('No embeddable videos found.')
+  expect(await page.evaluate(() => (window as any).__csp)).toEqual([])
+
+  // Anything else is refused: an outside script cannot be loaded.
+  const blocked = await page.evaluate(() => new Promise<boolean>((resolve) => {
+    const s = document.createElement('script')
+    s.src = 'https://example.com/evil.js'
+    s.onerror = () => resolve(true)
+    s.onload = () => resolve(false)
+    document.head.appendChild(s)
+  }))
+  expect(blocked).toBe(true)
+  expect((await page.evaluate(() => (window as any).__csp)).join()).toContain('script-src')
+})
+
+test('the app shows its version and serves the licences of the code it includes', async ({ page, request }) => {
+  await page.goto('/')
+  await page.getByTestId('start-audio').click()
+  await page.getByRole('button', { name: 'Shortcuts' }).click()
+  const about = page.getByTestId('about')
+  await expect(about).toContainText('OpenDeck 1.0.0')
+  const href = await about.getByRole('link', { name: 'Third-party licences' }).getAttribute('href')
+  const res = await request.get(href!)
+  expect(res.ok()).toBe(true)
+  const text = await res.text()
+  for (const pkg of ['react', 'zustand', 'idb', 'workbox-window']) expect(text).toContain(`| ${pkg} |`)
+  expect(text).toContain('Permission is hereby granted')
+})
