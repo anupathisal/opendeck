@@ -21,13 +21,40 @@ interface BrakeState {
 
 export const MIN_LOOP_SECONDS = 0.01
 
+/** What the deck needs from a playback source: an AudioBufferSourceNode or a key-lock source. */
+export interface DeckSource {
+  buffer: AudioBuffer | null
+  loop: boolean
+  loopStart: number
+  loopEnd: number
+  onended: ((ev: Event) => unknown) | null
+  readonly playbackRate: {
+    value: number
+    setValueAtTime(value: number, at: number): unknown
+    linearRampToValueAtTime(value: number, at: number): unknown
+    cancelScheduledValues(at: number): unknown
+  }
+  connect(node: AudioNode): unknown
+  disconnect(): void
+  start(when?: number, offset?: number): void
+  stop(when?: number): void
+}
+
+/** Creates key-lock sources; supplied by keyLock.ts so tests and old browsers can do without it. */
+export interface KeyLockProvider {
+  setBuffer(buffer: AudioBuffer): void
+  createSource(): DeckSource
+}
+
 export class DeckPlayer {
   readonly ctx: BaseAudioContext
   readonly output: GainNode
   buffer: AudioBuffer | null = null
   cuePoint = 0
 
-  private source: AudioBufferSourceNode | null = null
+  private source: DeckSource | null = null
+  private keyLockHost: KeyLockProvider | null = null
+  private keyLockOn = false
   private anchorCtxTime = 0
   private anchorOffset = 0
   private baseRate = 1
@@ -87,6 +114,7 @@ export class DeckPlayer {
   load(buffer: AudioBuffer): void {
     this.stopSource()
     this.buffer = buffer
+    if (this.keyLockOn) this.keyLockHost?.setBuffer(buffer)
     this.reset()
   }
 
@@ -110,7 +138,7 @@ export class DeckPlayer {
     if (!this.buffer || this._playing) return
     if (this.anchorOffset >= this.duration) this.anchorOffset = 0
     const startAt = Math.max(when ?? this.ctx.currentTime, this.ctx.currentTime)
-    const src = this.ctx.createBufferSource()
+    const src = this.makeSource()
     src.buffer = this.buffer
     src.playbackRate.value = this.rate
     this.applyLoopTo(src)
@@ -265,7 +293,34 @@ export class DeckPlayer {
     if (wasPlaying) this.play()
   }
 
-  private applyLoopTo(src: AudioBufferSourceNode): void {
+  get keyLock(): boolean {
+    return this.keyLockOn
+  }
+
+  /**
+   * Key lock: tempo changes keep the original pitch. Needs a provider (the
+   * AudioWorklet host); switching while playing continues from the same spot.
+   */
+  setKeyLock(on: boolean, provider?: KeyLockProvider): void {
+    if (provider) this.keyLockHost = provider
+    const next = on && !!this.keyLockHost
+    if (next === this.keyLockOn) return
+    this.keyLockOn = next
+    if (next && this.buffer) this.keyLockHost!.setBuffer(this.buffer)
+    if (this._playing && !this.braking) {
+      this.reanchor()
+      this.stopSource()
+      this._playing = false
+      this.play()
+    }
+  }
+
+  private makeSource(): DeckSource {
+    if (this.keyLockOn && this.keyLockHost) return this.keyLockHost.createSource()
+    return this.ctx.createBufferSource()
+  }
+
+  private applyLoopTo(src: DeckSource): void {
     const l = this._loop
     if (l?.active && this.anchorOffset < l.end) {
       src.loopStart = l.start

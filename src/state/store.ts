@@ -3,7 +3,8 @@ import { persist } from 'zustand/middleware'
 import { decodeAudio, friendlyLoadError, looksLikeAudio } from '../audio/decode'
 import { getEngine, peekEngine, type AudioEngine, type DeckId } from '../audio/engine'
 import type { CrossfaderCurve } from '../audio/crossfader'
-import type { LoopRegion } from '../audio/deck'
+import type { KeyLockProvider, LoopRegion } from '../audio/deck'
+import { alignBeats, rangeFor, syncTempo } from '../audio/sync'
 import { DEFAULT_FX, type FxSettings } from '../audio/fx'
 import { beatAt, beatPeriod, timeOfBeat } from '../analysis/grid'
 import { peaksFromBuffer, type Peaks } from '../audio/peaks'
@@ -45,6 +46,8 @@ export interface DeckState {
   loopInPoint: number | null
   /** Selected beat-loop length. */
   loopBeats: number
+  /** Beat sync: this deck follows the other deck's tempo and beats. */
+  sync: boolean
 }
 
 export const HOT_CUE_COUNT = 8
@@ -66,6 +69,8 @@ export interface MixerSettings {
   master: number
   channels: Record<DeckId, ChannelSettings>
   fx: Record<DeckId, FxSettings>
+  /** Key lock per deck: tempo changes keep the pitch. */
+  keyLock: Record<DeckId, boolean>
 }
 
 export interface OutputSettings {
@@ -92,7 +97,7 @@ const emptyDeck = (): DeckState => ({
   cuePoint: 0, tempoPct: 0, tempoRange: 8, error: null,
   fileId: null, analysis: 'none', bpm: 0, detectedBpm: 0, firstBeat: 0, bpmConfidence: 0,
   gridEdited: false, keyName: null, camelot: null,
-  hotCues: Array(HOT_CUE_COUNT).fill(null), loop: null, loopInPoint: null, loopBeats: 4,
+  hotCues: Array(HOT_CUE_COUNT).fill(null), loop: null, loopInPoint: null, loopBeats: 4, sync: false,
 })
 
 const defaultChannel = (): ChannelSettings => ({ trimDb: 0, low: 0, mid: 0, high: 0, filter: 0, volume: 0.8, cue: false })
@@ -101,6 +106,7 @@ export const defaultMixer = (): MixerSettings => ({
   crossfader: 0.5, curve: 'smooth', master: 0.8,
   channels: { A: defaultChannel(), B: defaultChannel() },
   fx: { A: { ...DEFAULT_FX }, B: { ...DEFAULT_FX } },
+  keyLock: { A: false, B: false },
 })
 
 export const defaultOutputs = (): OutputSettings => ({ masterDevice: 'default', headphoneDevice: null, headphoneMix: 0.2, headphoneVolume: 0.8 })
@@ -127,6 +133,9 @@ interface AppState {
   seek: (deck: DeckId, seconds: number) => void
   setTempo: (deck: DeckId, pct: number) => void
   setTempoRange: (deck: DeckId, range: number) => void
+  /** SYNC button: match tempo and beats to the other deck, or release sync. */
+  toggleSync: (deck: DeckId) => void
+  setKeyLock: (deck: DeckId, on: boolean) => Promise<void>
   eject: (deck: DeckId) => void
   setBpm: (deck: DeckId, bpm: number) => void
   nudgeGrid: (deck: DeckId, seconds: number) => void
@@ -158,6 +167,27 @@ interface AppState {
 let toastSeq = 1
 let trackSeq = 1
 const loadTokens: Record<DeckId, number> = { A: 0, B: 0 }
+const keyLockHosts: Partial<Record<DeckId, KeyLockProvider>> = {}
+const otherDeck = (id: DeckId): DeckId => (id === 'A' ? 'B' : 'A')
+
+/** Turns key lock on or off on the engine. Resolves false if this browser cannot do it. */
+async function applyKeyLock(engine: AudioEngine, id: DeckId, on: boolean): Promise<boolean> {
+  const deck = engine.decks[id]
+  if (!on) {
+    deck.setKeyLock(false)
+    return true
+  }
+  const mod = await import('../audio/keyLock')
+  if (!mod.supportsKeyLock(engine.ctx)) return false
+  try {
+    await mod.loadKeyLock(engine.ctx)
+  } catch {
+    return false
+  }
+  keyLockHosts[id] ??= new mod.KeyLockHost(engine.ctx, deck.output)
+  deck.setKeyLock(true, keyLockHosts[id])
+  return true
+}
 
 function applyMixer(engine: AudioEngine, m: MixerSettings): void {
   engine.setCrossfaderCurve(m.curve)
@@ -218,6 +248,8 @@ export const useApp = create<AppState>()(
           camelot: key?.camelot ?? null,
         })
         syncFxTempo(deck)
+        followTempo(deck)
+        followTempo(otherDeck(deck))
       }
 
       const analyse = async (deck: DeckId, token: number, bytes: ArrayBuffer, buffer: AudioBuffer) => {
@@ -254,6 +286,61 @@ export const useApp = create<AppState>()(
         const d = get().decks[deck]
         patchDeck(deck, { bpm, firstBeat, gridEdited: true, analysis: d.analysis === 'failed' ? 'done' : d.analysis })
         if (d.fileId) void patchEdits(d.fileId, { bpm, firstBeat })
+        followTempo(deck)
+        followTempo(otherDeck(deck))
+      }
+
+      /** Sets a deck's tempo (clamped to its range) without touching sync. */
+      const applyTempo = (deck: DeckId, pct: number) => {
+        const range = get().decks[deck].tempoRange
+        const v = Math.min(range, Math.max(-range, pct))
+        peekEngine()?.decks[deck].setRate(1 + v / 100)
+        patchDeck(deck, { tempoPct: v })
+        syncFxTempo(deck)
+      }
+
+      const playingBpm = (id: DeckId) => {
+        const d = get().decks[id]
+        return d.bpm * (1 + d.tempoPct / 100)
+      }
+
+      /** Tempo the synced deck needs, or an error to show. */
+      const syncPlan = (deck: DeckId): { pct: number; multiple: number; range: number } | string => {
+        const s = get().decks[deck]
+        const m = get().decks[otherDeck(deck)]
+        if (s.status !== 'ready' || m.status !== 'ready') return 'Load a track on both decks to sync.'
+        if (!(s.bpm > 0) || !(m.bpm > 0)) return 'Sync needs a BPM on both decks.'
+        const { pct, multiple } = syncTempo(s.bpm, playingBpm(otherDeck(deck)))
+        const range = rangeFor(pct, s.tempoRange)
+        if (range === null) return `The tempos are too far apart to sync (${pct > 0 ? '+' : ''}${pct.toFixed(0)} %).`
+        return { pct, multiple, range }
+      }
+
+      /** If `deck` is synced, re-match its tempo to the other deck (both rates change together, so beats stay aligned). */
+      const followTempo = (deck: DeckId) => {
+        if (!get().decks[deck].sync) return
+        const plan = syncPlan(deck)
+        if (typeof plan === 'string') {
+          patchDeck(deck, { sync: false })
+          return
+        }
+        if (plan.range !== get().decks[deck].tempoRange) patchDeck(deck, { tempoRange: plan.range })
+        applyTempo(deck, plan.pct)
+      }
+
+      /** Jumps a synced, playing deck by under half a beat so its beats land on the other deck's beats. */
+      const alignToMaster = (deck: DeckId) => {
+        const e = peekEngine()
+        const s = get().decks[deck]
+        const m = otherDeck(deck)
+        const md = get().decks[m]
+        if (!e || !s.sync || !(s.bpm > 0) || !(md.bpm > 0)) return
+        const sp = e.decks[deck]
+        const mp = e.decks[m]
+        if (!sp.playing || !mp.playing || sp.isBraking || mp.isBraking) return
+        const { multiple } = syncTempo(s.bpm, playingBpm(m))
+        alignBeats(mp, { bpm: md.bpm, firstBeat: md.firstBeat }, sp, { bpm: s.bpm, firstBeat: s.firstBeat }, multiple)
+        syncTransport(deck)
       }
 
       return {
@@ -269,6 +356,9 @@ export const useApp = create<AppState>()(
           try {
             const engine = await getEngine()
             applyMixer(engine, get().mixer)
+            for (const id of ['A', 'B'] as DeckId[]) {
+              if (get().mixer.keyLock[id]) void applyKeyLock(engine, id, true)
+            }
             for (const id of ['A', 'B'] as DeckId[]) {
               engine.decks[id].onStop(() => syncTransport(id))
             }
@@ -337,6 +427,7 @@ export const useApp = create<AppState>()(
           if (!d?.buffer) return
           d.togglePlay()
           syncTransport(deck)
+          if (d.playing) alignToMaster(deck)
         },
         cue(deck) {
           const d = peekEngine()?.decks[deck]
@@ -357,17 +448,44 @@ export const useApp = create<AppState>()(
           if (!d) return
           d.seek(seconds)
           if (get().decks[deck].loop?.active && !d.loop?.active) syncTransport(deck)
+          alignToMaster(deck)
         },
         setTempo(deck, pct) {
-          const range = get().decks[deck].tempoRange
-          const v = Math.min(range, Math.max(-range, pct))
-          peekEngine()?.decks[deck].setRate(1 + v / 100)
-          patchDeck(deck, { tempoPct: v })
-          syncFxTempo(deck)
+          // Moving a synced deck's own tempo takes it out of sync.
+          if (get().decks[deck].sync) patchDeck(deck, { sync: false })
+          applyTempo(deck, pct)
+          followTempo(otherDeck(deck))
+        },
+        toggleSync(deck) {
+          if (get().decks[deck].sync) {
+            patchDeck(deck, { sync: false })
+            return
+          }
+          const plan = syncPlan(deck)
+          if (typeof plan === 'string') {
+            get().toast(plan, 'error')
+            return
+          }
+          // Only one deck follows: the other becomes the master.
+          patchDeck(otherDeck(deck), { sync: false })
+          patchDeck(deck, { sync: true, tempoRange: plan.range })
+          applyTempo(deck, plan.pct)
+          alignToMaster(deck)
+        },
+        async setKeyLock(deck, on) {
+          set((s) => ({ mixer: { ...s.mixer, keyLock: { ...s.mixer.keyLock, [deck]: on } } }))
+          const e = peekEngine()
+          if (!e) return
+          const ok = await applyKeyLock(e, deck, on)
+          if (!ok) {
+            set((s) => ({ mixer: { ...s.mixer, keyLock: { ...s.mixer.keyLock, [deck]: false } } }))
+            get().toast('Key lock is not available in this browser.', 'error')
+          }
         },
         setTempoRange(deck, range) {
           patchDeck(deck, { tempoRange: range })
-          get().setTempo(deck, get().decks[deck].tempoPct)
+          applyTempo(deck, get().decks[deck].tempoPct)
+          followTempo(otherDeck(deck))
         },
         eject(deck) {
           loadTokens[deck]++
@@ -419,6 +537,7 @@ export const useApp = create<AppState>()(
             p.seek(at)
             if (!p.playing) p.cuePoint = at
             syncTransport(deck)
+            alignToMaster(deck)
           }
         },
         clearHotCue(deck, slot) {
@@ -484,7 +603,10 @@ export const useApp = create<AppState>()(
           syncTransport(deck)
         },
         bend(deck, amount) {
-          peekEngine()?.decks[deck].setBend(amount)
+          const e = peekEngine()
+          e?.decks[deck].setBend(amount)
+          // A synced deck bends with its master so the beats stay together.
+          if (get().decks[otherDeck(deck)].sync) e?.decks[otherDeck(deck)].setBend(amount)
         },
         brake(deck, seconds = 1) {
           const p = peekEngine()?.decks[deck]
