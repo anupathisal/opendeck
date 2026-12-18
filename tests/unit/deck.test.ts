@@ -36,6 +36,19 @@ describe('DeckPlayer transport', () => {
     expect(deck.position).toBeCloseTo(4)
   })
 
+  it('a rate change before a scheduled start keeps the start time and offset', () => {
+    // Automix schedules the incoming deck a little ahead, then may set its tempo before it starts.
+    ctx.currentTime = 1
+    deck.seek(10)
+    deck.play(1.5)
+    deck.setRate(1.25)
+    expect(deck.position).toBeCloseTo(10)
+    ctx.currentTime = 1.5
+    expect(deck.position).toBeCloseTo(10)
+    ctx.currentTime = 2.5
+    expect(deck.position).toBeCloseTo(11.25)
+  })
+
   it('stop returns to the start', () => {
     deck.play()
     ctx.currentTime = 5
