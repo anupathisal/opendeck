@@ -2,8 +2,8 @@
 
 An open-source, local-first two-deck DJ studio that runs in your browser.
 
-> **Status: early development (Milestones 1 to 5 of 10).** Local-file playback, the mixer, waveforms, BPM, beat grids, key estimation, hot cues, loops, effects, brake, headphone cueing, beat sync and key lock work today.
-> Automix, Smart Queue, playlists and YouTube Mode are on the roadmap below and are **not** built yet.
+> **Status: early development (Milestones 1 to 6 of 10).** Local-file playback, the mixer, waveforms, BPM, beat grids, key estimation, hot cues, loops, effects, brake, headphone cueing, beat sync, key lock, the library with playlists, favourites and history, Smart Queue and Automix work today.
+> YouTube Mode, the installable app and the final release docs are on the roadmap below and are **not** built yet.
 
 ## What works now
 
@@ -15,7 +15,15 @@ An open-source, local-first two-deck DJ studio that runs in your browser.
 - **Key lock** per deck: tempo changes keep the original pitch (our own WSOLA time-stretcher in an AudioWorklet). Remembered on this device. Brake still drops the pitch like a turntable.
 - **SYNC**: matches a deck's tempo to the other deck (half and double time too, widening the tempo range if needed) and jumps it by under half a beat so the beats line up. While synced it follows the master deck's tempo and pitch bend, and hot cue jumps and play starts land on the beat. Moving the synced deck's own tempo releases sync. Sync uses the beat grids, so fix a grid first if it is off.
 - Mixer: gain, 3-band EQ with full kill, one-knob low-pass / high-pass filter, channel volume faders, crossfader with smooth (constant-power), linear and sharp curves, master volume and level meter.
-- Library list for local files with filter, drag-and-drop onto decks.
+- Library: add files once and they stay in this browser (IndexedDB), with BPM, key, length and play counts, a favourites filter, drag-and-drop onto decks. Every file loaded onto a deck joins the library too. Remove deletes the stored copy.
+- Playlists: create, add songs (+P), remove, delete, and play a whole playlist with Automix.
+- Play history: each play is logged as finished, played or skipped (stopped before 60 s or 40 % of the song).
+- **Smart Queue** keeps five songs lined up from your own library. Each pick follows the previous one and is scored on tempo fit with what is playing (half and double time count), Camelot key fit, a gentle energy build, and your taste (favourites, songs you play through, songs you skip). Songs played in the last 45 minutes, or among the last quarter of the library's plays, are left out. Each queued song says why it was picked.
+- **Automix** plays the queue on its own and mixes every transition:
+  - *Basic*: an equal-power crossfade of 2 to 16 seconds, ending where the song goes quiet.
+  - *Beatmatched*: matches the next song's tempo, starts it on the beat at a bar of the current song, crossfades over 2 to 32 bars and swaps the bass half-way so two kick drums never clash.
+  - *Intelligent*: beatmatched, mixing out where the current song's energy drops into its outro (on a 4-bar phrase) and over the length of the next song's intro, then easing back to the new song's own tempo over 32 beats.
+  Transitions are scheduled on the audio clock, so they stay tight even if the page is busy.
 - Keyboard shortcuts: `Q`/`W` deck A play/cue, `P`/`O` deck B play/cue, arrow keys for the crossfader.
 - Responsive layout: decks either side of the mixer on desktop, tabbed panels on phones.
 - Hot cues: 8 per deck. Click an empty pad to set it at the playhead, click again to jump; right-click, Ctrl-click or hold to delete. Saved per track on this device. Keys `1`-`4` (deck A) and `7`-`0` (deck B).
@@ -24,7 +32,7 @@ An open-source, local-first two-deck DJ studio that runs in your browser.
 - Brake: the deck slows to a stop like a turntable losing power (Shift-click for a short brake).
 - Effects per deck: echo (time in beats, follows the track's BPM), reverb (size) and a filter sweep synced to the beat, each with mix and on/off.
 - Headphone cue: open **Audio** in the header to pick a master output device and a separate headphone device, with a cue/master mix and volume. Choosing devices works in Chrome and Edge on desktop; Firefox can send headphone audio only. Safari and iPhone always use one output, and the dialog says so.
-- Mixer settings persist on the device (localStorage). Nothing is uploaded anywhere.
+- Mixer settings persist on the device (localStorage); the library, history and playlists persist in IndexedDB. Nothing is uploaded anywhere.
 
 ## Two modes
 
@@ -56,7 +64,7 @@ All in-house TypeScript under `src/analysis/`, MIT licensed, no AGPL or GPL code
 
 ## How audio is tested
 
-`tests/e2e/audio-output.spec.ts` renders the real engine in an `OfflineAudioContext` inside Chromium and measures the samples: bit-exact playback through a neutral channel, sample-accurate seek, pause and resume continuity, crossfader isolation (below -60 dB), EQ kills and filters (at least 20 dB), trim and fader levels, and tempo timing. `tests/e2e/performance-audio.spec.ts` does the same for Milestone 4: loops repeat the exact samples, exiting a loop continues forward, the brake ramps the speed to zero and falls silent, echo repeats land on the beat and decay by the feedback amount, reverb leaves a tail only when on, the filter effect cuts 5 kHz by more than 12 dB, and the cue send reaches the headphone bus before the fader and crossfader. `tests/e2e/sync-audio.spec.ts` covers Milestone 5: key lock keeps a 440 Hz tone at 440 Hz at +8 % tempo, passes the track through unchanged at normal speed, keeps beats within 10 ms with no drift over 20 s, sync lines beats up to the sample (within 10 ms with key lock), and the brake still works with key lock on. `tests/e2e/app.spec.ts` checks real-time output through the master meter.
+`tests/e2e/audio-output.spec.ts` renders the real engine in an `OfflineAudioContext` inside Chromium and measures the samples: bit-exact playback through a neutral channel, sample-accurate seek, pause and resume continuity, crossfader isolation (below -60 dB), EQ kills and filters (at least 20 dB), trim and fader levels, and tempo timing. `tests/e2e/performance-audio.spec.ts` does the same for Milestone 4: loops repeat the exact samples, exiting a loop continues forward, the brake ramps the speed to zero and falls silent, echo repeats land on the beat and decay by the feedback amount, reverb leaves a tail only when on, the filter effect cuts 5 kHz by more than 12 dB, and the cue send reaches the headphone bus before the fader and crossfader. `tests/e2e/sync-audio.spec.ts` covers Milestone 5: key lock keeps a 440 Hz tone at 440 Hz at +8 % tempo, passes the track through unchanged at normal speed, keeps beats within 10 ms with no drift over 20 s, sync lines beats up to the sample (within 10 ms with key lock), and the brake still works with key lock on. `tests/e2e/automix-audio.spec.ts` covers Milestone 6: the automated crossfade is equal-power and exactly on schedule, and a beatmatched transition starts the new song on the beat (within 0.1 ms), keeps every beat together and swaps the bass half-way. `tests/e2e/library.spec.ts` runs Automix end to end in real time from the Smart Queue (beats within 3 ms during the mix), and checks that the library, favourites, playlists and history survive a reload. `tests/e2e/app.spec.ts` checks real-time output through the master meter.
 
 ## Roadmap
 
@@ -65,7 +73,7 @@ All in-house TypeScript under `src/analysis/`, MIT licensed, no AGPL or GPL code
 3. Scrolling waveforms, BPM detection, beat grids, key estimation (done)
 4. Hot cues, loops, effects (echo, reverb, filter), brake, headphone cue output (done)
 5. Sync: tempo match, phase alignment, pitch bend, key lock (done)
-6. Automix (basic, beatmatched, intelligent), Smart Queue, playlists, history, favourites
+6. Automix (basic, beatmatched, intelligent), Smart Queue, playlists, history, favourites (done)
 7. YouTube search and compliant embedded playback
 8. PWA install and desktop packaging evaluation
 9. iPhone optimisation and testing

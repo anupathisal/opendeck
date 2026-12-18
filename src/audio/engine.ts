@@ -78,6 +78,23 @@ export class AudioEngine {
     return rms > 0 ? 20 * Math.log10(rms) : -Infinity
   }
 
+  /**
+   * Moves the crossfader from `from` to `to` between context times `start`
+   * and `start + duration`, sample-accurately, along the current curve.
+   */
+  automateCrossfader(from: number, to: number, start: number, duration: number, points = 129): void {
+    const a = new Float32Array(points)
+    const b = new Float32Array(points)
+    for (let i = 0; i < points; i++) {
+      const g = crossfaderGains(from + ((to - from) * i) / (points - 1), this.xfadeCurve)
+      a[i] = g.a
+      b[i] = g.b
+    }
+    this.channels.A.automateCrossfadeGain(a, start, duration)
+    this.channels.B.automateCrossfadeGain(b, start, duration)
+    this.xfadePos = Math.min(1, Math.max(0, to))
+  }
+
   private applyCrossfader(immediate = false): void {
     const g = crossfaderGains(this.xfadePos, this.xfadeCurve)
     this.channels.A.setCrossfadeGain(g.a, immediate)
