@@ -34,6 +34,10 @@ An open-source, local-first two-deck DJ studio that runs in your browser.
 - Headphone cue: open **Audio** in the header to pick a master output device and a separate headphone device, with a cue/master mix and volume. Choosing devices works in Chrome and Edge on desktop; Firefox can send headphone audio only. Safari and iPhone always use one output, and the dialog says so.
 - Mixer settings persist on the device (localStorage); the library, history and playlists persist in IndexedDB. Nothing is uploaded anywhere.
 
+## Use it online
+
+OpenDeck is published at **<https://anupathisal.github.io/opendeck/>** every time `main` changes (`.github/workflows/pages.yml`). Only the app's code is online: your music, library and YouTube key stay on your own device.
+
 ## Install it as an app
 
 OpenDeck is an installable web app. After you open it once, it works with no internet (your music is already on your device).
@@ -67,7 +71,7 @@ npm run test:e2e     # browser + audio-output tests (Playwright)
 npm run build        # production build in dist/
 ```
 
-Optional settings go in `.env.local` (copy `.env.example`); see [docs/youtube-api-key.md](docs/youtube-api-key.md).
+Set `BASE_PATH=/sub/path/` when building for a site that is not at the root of its domain (the GitHub Pages workflow uses `/opendeck/`). Optional settings go in `.env.local` (copy `.env.example`); see [docs/youtube-api-key.md](docs/youtube-api-key.md).
 
 If you already have Chrome installed you can skip the Playwright browser download with `CHROME_PATH=/path/to/chrome npm run test:e2e`.
 
