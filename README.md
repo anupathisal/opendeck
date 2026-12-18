@@ -2,8 +2,8 @@
 
 An open-source, local-first two-deck DJ studio that runs in your browser.
 
-> **Status: early development (Milestones 1 to 3 of 10).** Local-file playback, the mixer, waveforms, BPM, beat grids and key estimation work today.
-> Sync, loops, effects, Automix, Smart Queue, playlists and YouTube Mode are on the roadmap below and are **not** built yet.
+> **Status: early development (Milestones 1 to 4 of 10).** Local-file playback, the mixer, waveforms, BPM, beat grids, key estimation, hot cues, loops, effects, brake and headphone cueing work today.
+> Sync, key lock, Automix, Smart Queue, playlists and YouTube Mode are on the roadmap below and are **not** built yet.
 
 ## What works now
 
@@ -16,9 +16,13 @@ An open-source, local-first two-deck DJ studio that runs in your browser.
 - Library list for local files with filter, drag-and-drop onto decks.
 - Keyboard shortcuts: `Q`/`W` deck A play/cue, `P`/`O` deck B play/cue, arrow keys for the crossfader.
 - Responsive layout: decks either side of the mixer on desktop, tabbed panels on phones.
+- Hot cues: 8 per deck. Click an empty pad to set it at the playhead, click again to jump; right-click, Ctrl-click or hold to delete. Saved per track on this device. Keys `1`-`4` (deck A) and `7`-`0` (deck B).
+- Loops: beat loops from 1/4 to 32 beats (start on the last beat of the grid), loop in / out snapped to the grid, exit and reloop, halve and double. Loops are sample-accurate. `A` / `L` toggle the loop on deck A / B.
+- Pitch bend: hold the `-` / `+` buttons next to the tempo range to nudge a deck 4 % slower or faster.
+- Brake: the deck slows to a stop like a turntable losing power (Shift-click for a short brake).
+- Effects per deck: echo (time in beats, follows the track's BPM), reverb (size) and a filter sweep synced to the beat, each with mix and on/off.
+- Headphone cue: open **Audio** in the header to pick a master output device and a separate headphone device, with a cue/master mix and volume. Choosing devices works in Chrome and Edge on desktop; Firefox can send headphone audio only. Safari and iPhone always use one output, and the dialog says so.
 - Mixer settings persist on the device (localStorage). Nothing is uploaded anywhere.
-
-The channel cue buttons are wired into the audio graph, but a separate headphone output needs audio-device selection, which is planned for Milestone 4.
 
 ## Two modes
 
@@ -50,14 +54,14 @@ All in-house TypeScript under `src/analysis/`, MIT licensed, no AGPL or GPL code
 
 ## How audio is tested
 
-`tests/e2e/audio-output.spec.ts` renders the real engine in an `OfflineAudioContext` inside Chromium and measures the samples: bit-exact playback through a neutral channel, sample-accurate seek, pause and resume continuity, crossfader isolation (below -60 dB), EQ kills and filters (at least 20 dB), trim and fader levels, and tempo timing. `tests/e2e/app.spec.ts` checks real-time output through the master meter.
+`tests/e2e/audio-output.spec.ts` renders the real engine in an `OfflineAudioContext` inside Chromium and measures the samples: bit-exact playback through a neutral channel, sample-accurate seek, pause and resume continuity, crossfader isolation (below -60 dB), EQ kills and filters (at least 20 dB), trim and fader levels, and tempo timing. `tests/e2e/performance-audio.spec.ts` does the same for Milestone 4: loops repeat the exact samples, exiting a loop continues forward, the brake ramps the speed to zero and falls silent, echo repeats land on the beat and decay by the feedback amount, reverb leaves a tail only when on, the filter effect cuts 5 kHz by more than 12 dB, and the cue send reaches the headphone bus before the fader and crossfader. `tests/e2e/app.spec.ts` checks real-time output through the master meter.
 
 ## Roadmap
 
 1. Two-deck UI (done)
 2. Local audio loading and playback (done)
 3. Scrolling waveforms, BPM detection, beat grids, key estimation (done)
-4. Hot cues, loops, effects (echo, reverb, filter), brake, headphone cue output
+4. Hot cues, loops, effects (echo, reverb, filter), brake, headphone cue output (done)
 5. Sync: tempo match, phase alignment, pitch bend, key lock
 6. Automix (basic, beatmatched, intelligent), Smart Queue, playlists, history, favourites
 7. YouTube search and compliant embedded playback

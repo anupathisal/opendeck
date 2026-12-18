@@ -1,9 +1,25 @@
 /**
  * One deck's transport: plays a decoded AudioBuffer with sample-accurate
- * start offsets and a variable playback rate. Works with a real-time
+ * start offsets, a variable playback rate, native sample-accurate loops,
+ * pitch bend and a brake (rate ramp to zero). Works with a real-time
  * AudioContext or an OfflineAudioContext (used by the audio-output tests).
  */
-export type DeckEndListener = () => void
+export type DeckStopReason = 'end' | 'brake'
+export type DeckStopListener = (reason: DeckStopReason) => void
+
+export interface LoopRegion {
+  start: number
+  end: number
+  active: boolean
+}
+
+interface BrakeState {
+  ctxStart: number
+  duration: number
+  startRate: number
+}
+
+export const MIN_LOOP_SECONDS = 0.01
 
 export class DeckPlayer {
   readonly ctx: BaseAudioContext
@@ -14,9 +30,12 @@ export class DeckPlayer {
   private source: AudioBufferSourceNode | null = null
   private anchorCtxTime = 0
   private anchorOffset = 0
-  private _rate = 1
+  private baseRate = 1
+  private bendAmount = 0
   private _playing = false
-  private endListeners = new Set<DeckEndListener>()
+  private _loop: LoopRegion | null = null
+  private braking: BrakeState | null = null
+  private stopListeners = new Set<DeckStopListener>()
 
   constructor(ctx: BaseAudioContext) {
     this.ctx = ctx
@@ -27,40 +46,63 @@ export class DeckPlayer {
     return this._playing
   }
 
+  get isBraking(): boolean {
+    return this.braking !== null
+  }
+
   get duration(): number {
     return this.buffer?.duration ?? 0
   }
 
+  /** Effective playback rate (tempo x pitch bend). */
   get rate(): number {
-    return this._rate
+    return this.baseRate * (1 + this.bendAmount)
+  }
+
+  get loop(): LoopRegion | null {
+    return this._loop ? { ...this._loop } : null
   }
 
   /** Current playhead in seconds of track time. */
   get position(): number {
     if (!this._playing) return this.anchorOffset
-    const p = this.anchorOffset + (this.ctx.currentTime - this.anchorCtxTime) * this._rate
-    return Math.min(p, this.duration)
+    const dt = Math.max(0, this.ctx.currentTime - this.anchorCtxTime)
+    let raw: number
+    if (this.braking) {
+      // Linear rate ramp from startRate to 0: distance = r0 * (t - t^2 / 2T).
+      const T = this.braking.duration
+      const t = Math.min(dt, T)
+      raw = this.anchorOffset + this.braking.startRate * (t - (t * t) / (2 * T))
+    } else {
+      raw = this.anchorOffset + dt * this.rate
+    }
+    return Math.min(this.wrap(raw), this.duration)
   }
 
-  onEnded(fn: DeckEndListener): () => void {
-    this.endListeners.add(fn)
-    return () => this.endListeners.delete(fn)
+  onStop(fn: DeckStopListener): () => void {
+    this.stopListeners.add(fn)
+    return () => this.stopListeners.delete(fn)
   }
 
   load(buffer: AudioBuffer): void {
     this.stopSource()
     this.buffer = buffer
-    this._playing = false
-    this.anchorOffset = 0
-    this.cuePoint = 0
+    this.reset()
   }
 
   eject(): void {
     this.stopSource()
     this.buffer = null
+    this.reset()
+  }
+
+  private reset(): void {
     this._playing = false
+    this.braking = null
     this.anchorOffset = 0
     this.cuePoint = 0
+    this._loop = null
+    this.bendAmount = 0
   }
 
   /** Starts playback from the current position. `when` is a context time (default now). */
@@ -70,15 +112,18 @@ export class DeckPlayer {
     const startAt = Math.max(when ?? this.ctx.currentTime, this.ctx.currentTime)
     const src = this.ctx.createBufferSource()
     src.buffer = this.buffer
-    src.playbackRate.value = this._rate
+    src.playbackRate.value = this.rate
+    this.applyLoopTo(src)
     src.connect(this.output)
     src.onended = () => {
       if (this.source !== src) return
-      // Natural end of track.
+      const braked = this.braking !== null
+      const pos = braked ? this.position : this.duration
       this.source = null
       this._playing = false
-      this.anchorOffset = this.duration
-      this.endListeners.forEach((fn) => fn())
+      this.braking = null
+      this.anchorOffset = pos
+      this.stopListeners.forEach((fn) => fn(braked ? 'brake' : 'end'))
     }
     src.start(startAt, this.anchorOffset)
     this.source = src
@@ -91,6 +136,7 @@ export class DeckPlayer {
     this.anchorOffset = this.position
     this.stopSource()
     this._playing = false
+    this.braking = null
   }
 
   /** Stops and returns to the start of the track. */
@@ -106,10 +152,13 @@ export class DeckPlayer {
 
   seek(seconds: number): void {
     const t = Math.min(Math.max(0, seconds), this.duration)
-    const wasPlaying = this._playing
-    if (wasPlaying) {
+    // Jumping out of an active loop releases it (the points are kept for reloop).
+    if (this._loop?.active && (t < this._loop.start || t >= this._loop.end)) this._loop.active = false
+    const wasPlaying = this._playing && !this.braking
+    if (this._playing) {
       this.stopSource()
       this._playing = false
+      this.braking = null
     }
     this.anchorOffset = t
     if (wasPlaying) this.play()
@@ -128,15 +177,115 @@ export class DeckPlayer {
     }
   }
 
+  /** Tempo: base playback rate (1 = original speed). */
   setRate(rate: number): void {
-    const r = Math.min(4, Math.max(0.05, rate))
+    this.beforeRateChange()
+    this.baseRate = Math.min(4, Math.max(0.05, rate))
+    this.applyRate()
+  }
+
+  /** Temporary pitch bend, e.g. 0.04 = 4 % faster. 0 releases it. */
+  setBend(amount: number): void {
+    this.beforeRateChange()
+    this.bendAmount = Math.min(0.5, Math.max(-0.5, amount))
+    this.applyRate()
+  }
+
+  /** Re-anchor at the old rate so the position stays continuous across a rate change. */
+  private beforeRateChange(): void {
+    if (this._playing && !this.braking) this.reanchor()
+  }
+
+  private applyRate(): void {
+    if (this.braking) return
     if (this._playing) {
-      // Re-anchor so the position stays continuous across the rate change.
-      this.anchorOffset = this.position
-      this.anchorCtxTime = this.ctx.currentTime
-      this.source?.playbackRate.setValueAtTime(r, this.ctx.currentTime)
+      this.source?.playbackRate.cancelScheduledValues(this.ctx.currentTime)
+      this.source?.playbackRate.setValueAtTime(this.rate, this.ctx.currentTime)
     }
-    this._rate = r
+  }
+
+  /** Slows the deck to a stop over `seconds` like a turntable losing power. */
+  brake(seconds = 1): void {
+    if (!this._playing || this.braking || !this.source) return
+    this.reanchor()
+    const now = this.ctx.currentTime
+    const T = Math.max(0.05, seconds)
+    const p = this.source.playbackRate
+    p.cancelScheduledValues(now)
+    p.setValueAtTime(this.rate, now)
+    p.linearRampToValueAtTime(0, now + T)
+    this.braking = { ctxStart: now, duration: T, startRate: this.rate }
+    this.source.stop(now + T)
+  }
+
+  /** Sets and activates a loop. Start and end are track times in seconds. */
+  setLoop(start: number, end: number): void {
+    if (!this.buffer) return
+    const s = Math.max(0, Math.min(start, this.duration))
+    const e = Math.max(0, Math.min(end, this.duration))
+    if (e - s < MIN_LOOP_SECONDS) return
+    if (this._playing) this.reanchor()
+    this._loop = { start: s, end: e, active: true }
+    if (this.anchorOffset >= e || this.anchorOffset < s) {
+      // Loop set elsewhere (e.g. from a saved loop): jump into it.
+      this.seekKeepingLoop(s)
+      return
+    }
+    if (this.source) this.applyLoopTo(this.source)
+  }
+
+  /** Leaves the loop; playback carries on from where it is. */
+  exitLoop(): void {
+    if (!this._loop?.active) return
+    if (this._playing) this.reanchor()
+    this._loop.active = false
+    if (this.source) this.source.loop = false
+  }
+
+  /** Re-activates the last loop and jumps to its start. */
+  reloop(): void {
+    if (!this._loop) return
+    this._loop.active = true
+    this.seekKeepingLoop(this._loop.start)
+  }
+
+  clearLoop(): void {
+    this.exitLoop()
+    this._loop = null
+  }
+
+  private seekKeepingLoop(t: number): void {
+    const wasPlaying = this._playing && !this.braking
+    if (this._playing) {
+      this.stopSource()
+      this._playing = false
+      this.braking = null
+    }
+    this.anchorOffset = t
+    if (wasPlaying) this.play()
+  }
+
+  private applyLoopTo(src: AudioBufferSourceNode): void {
+    const l = this._loop
+    if (l?.active && this.anchorOffset < l.end) {
+      src.loopStart = l.start
+      src.loopEnd = l.end
+      src.loop = true
+    } else {
+      src.loop = false
+    }
+  }
+
+  private wrap(raw: number): number {
+    const l = this._loop
+    if (!l?.active || this.anchorOffset >= l.end || raw < l.end) return raw
+    const len = l.end - l.start
+    return l.start + ((raw - l.start) % len)
+  }
+
+  private reanchor(): void {
+    this.anchorOffset = this.position
+    this.anchorCtxTime = this.ctx.currentTime
   }
 
   private stopSource(): void {

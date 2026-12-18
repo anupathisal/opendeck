@@ -3,6 +3,7 @@ import { peekEngine, type DeckId } from '../audio/engine'
 import { beatsInRange } from '../analysis/grid'
 import { useAnimationFrame } from '../hooks/useAnimationFrame'
 import { deckBands, useApp } from '../state/store'
+import { HOT_CUE_COLORS } from '../lib/deckColors'
 
 const ZOOMS = [2, 4, 8, 16, 32] // seconds visible
 
@@ -36,6 +37,17 @@ export function ScrollingWaveform({ deck, color }: { deck: DeckId; color: string
 
     g.fillStyle = '#0d1016'
     g.fillRect(0, 0, w, h)
+
+    // Loop region.
+    const loop = player?.loop
+    if (loop && st.status === 'ready') {
+      const lx = (loop.start - t0) * pxPerSec, rx = (loop.end - t0) * pxPerSec
+      g.fillStyle = loop.active ? 'rgba(52,211,153,0.18)' : 'rgba(52,211,153,0.07)'
+      g.fillRect(lx, 0, rx - lx, h)
+      g.fillStyle = 'rgba(52,211,153,0.9)'
+      g.fillRect(lx, 0, 2 * dpr, h)
+      g.fillRect(rx - 2 * dpr, 0, 2 * dpr, h)
+    }
 
     // Beat grid behind the waveform.
     if (st.bpm > 0 && st.status === 'ready') {
@@ -85,6 +97,18 @@ export function ScrollingWaveform({ deck, color }: { deck: DeckId; color: string
         g.beginPath(); g.moveTo(cx - 6 * dpr, h); g.lineTo(cx + 6 * dpr, h); g.lineTo(cx, h - 8 * dpr); g.closePath(); g.fill()
       }
     }
+    // Hot cues.
+    st.hotCues.forEach((hc, i) => {
+      if (hc === null || st.status !== 'ready') return
+      const x = Math.round((hc - t0) * pxPerSec)
+      if (x < -20 || x > w) return
+      g.fillStyle = HOT_CUE_COLORS[i]
+      g.fillRect(x, 0, 2 * dpr, h)
+      g.fillRect(x, 0, 14 * dpr, 13 * dpr)
+      g.fillStyle = '#000'
+      g.font = `bold ${10 * dpr}px system-ui, sans-serif`
+      g.fillText(String(i + 1), x + 4 * dpr, 10 * dpr)
+    })
     // Fixed playhead.
     g.fillStyle = '#ffffff'
     g.fillRect(Math.round(w / 2) - dpr, 0, 2 * dpr, h)

@@ -3,6 +3,7 @@ export class FakeParam {
   value = 1
   setValueAtTime(v: number) { this.value = v; return this }
   setTargetAtTime(v: number) { this.value = v; return this }
+  linearRampToValueAtTime() { return this }
   cancelScheduledValues() { return this }
 }
 export class FakeNode {
@@ -16,6 +17,9 @@ export class FakeSource extends FakeNode {
   onended: (() => void) | null = null
   started: { when: number; offset: number } | null = null
   stopped = false
+  loop = false
+  loopStart = 0
+  loopEnd = 0
   start(when: number, offset: number) { this.started = { when, offset } }
   stop() { this.stopped = true }
 }

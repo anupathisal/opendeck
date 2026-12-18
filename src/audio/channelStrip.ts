@@ -1,5 +1,6 @@
 import { dbToGain } from './crossfader'
 import { mapFilterKnob } from './filterMap'
+import { FxUnit } from './fx'
 
 export const EQ_MIN_DB = -40 // "kill"
 export const EQ_MAX_DB = 6
@@ -7,7 +8,7 @@ export const TRIM_MIN_DB = -12
 export const TRIM_MAX_DB = 12
 
 /**
- * input -> trim -> low shelf -> mid peak -> high shelf -> (filter | dry) -> fader -> xfade -> output
+ * input -> trim -> low shelf -> mid peak -> high shelf -> fx -> (filter | dry) -> fader -> xfade -> output
  *                                                                  \-> cue send (pre-fader)
  */
 export class ChannelStrip {
@@ -24,6 +25,7 @@ export class ChannelStrip {
   private readonly fader: GainNode
   private readonly xfade: GainNode
   private readonly ctx: BaseAudioContext
+  readonly fx: FxUnit
 
   constructor(ctx: BaseAudioContext) {
     this.ctx = ctx
@@ -58,9 +60,11 @@ export class ChannelStrip {
     this.trim.connect(this.low)
     this.low.connect(this.mid)
     this.mid.connect(this.high)
-    this.high.connect(this.filter)
+    this.fx = new FxUnit(ctx)
+    this.high.connect(this.fx.input)
+    this.fx.output.connect(this.filter)
     this.filter.connect(this.filterWet)
-    this.high.connect(this.filterDry)
+    this.fx.output.connect(this.filterDry)
     this.filterWet.connect(this.fader)
     this.filterDry.connect(this.fader)
     this.fader.connect(this.xfade)

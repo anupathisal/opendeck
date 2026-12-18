@@ -6,6 +6,7 @@ import { useApp } from '../state/store'
 import { WaveformOverview } from './WaveformOverview'
 import { ScrollingWaveform } from './ScrollingWaveform'
 import { GridControls } from './GridControls'
+import { PerformancePads } from './PerformancePads'
 import { DECK_COLORS } from '../lib/deckColors'
 
 
@@ -16,7 +17,7 @@ const SHORTCUTS: Record<DeckId, { play: string; cue: string }> = {
 
 export function DeckPanel({ deck }: { deck: DeckId }) {
   const d = useApp((s) => s.decks[deck])
-  const { togglePlay, cue, stop, setTempo, setTempoRange, loadFile, eject } = useApp.getState()
+  const { togglePlay, cue, stop, setTempo, setTempoRange, loadFile, eject, bend, brake } = useApp.getState()
   const pos = usePlayhead(deck)
   const color = DECK_COLORS[deck]
   const fileInput = useRef<HTMLInputElement>(null)
@@ -127,7 +128,7 @@ export function DeckPanel({ deck }: { deck: DeckId }) {
 
       {loaded && <GridControls deck={deck} />}
 
-      <div className="flex items-end gap-4">
+      <div className="flex flex-col gap-3 xl:flex-row xl:items-end xl:gap-4">
         <div className="flex gap-2">
           <button
             disabled={!loaded}
@@ -164,6 +165,15 @@ export function DeckPanel({ deck }: { deck: DeckId }) {
             <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor" /></svg>
             <span className="sr-only">Stop</span>
           </button>
+          <button
+            disabled={!loaded || !d.playing}
+            onClick={(e) => brake(deck, e.shiftKey ? 0.35 : 1.2)}
+            data-testid={`deck-${deck}-brake`}
+            title="Brake: slow to a stop like a turntable (shift-click for a quick vinyl stop)"
+            className="h-12 self-center rounded-full border border-ink-600 px-3 text-[11px] font-semibold text-ink-200 enabled:hover:bg-ink-700 disabled:opacity-30"
+          >
+            BRAKE
+          </button>
         </div>
 
         <div className="min-w-0 flex-1">
@@ -195,12 +205,27 @@ export function DeckPanel({ deck }: { deck: DeckId }) {
             >
               {[4, 8, 16, 50].map((r) => <option key={r} value={r}>{`\u00b1${r}%`}</option>)}
             </select>
-            <button className="text-xs text-ink-400 hover:text-white" onClick={() => setTempo(deck, 0)} disabled={!loaded}>
-              Reset
-            </button>
+            <div className="flex items-center gap-1">
+              {([['-', -0.04, 'slower'], ['+', 0.04, 'faster']] as const).map(([label, amt, word]) => (
+                <button key={label} disabled={!loaded}
+                  aria-label={`Pitch bend ${word}`}
+                  title={`Hold to nudge ${word} (pitch bend)`}
+                  data-testid={`bend-${deck}-${word}`}
+                  className="h-8 w-9 rounded border border-ink-600 font-mono text-sm text-ink-200 active:bg-ink-600 disabled:opacity-30"
+                  style={{ touchAction: 'none' }}
+                  onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); bend(deck, amt) }}
+                  onPointerUp={() => bend(deck, 0)}
+                  onPointerCancel={() => bend(deck, 0)}
+                >{label}</button>
+              ))}
+              <button className="ml-1 text-xs text-ink-400 hover:text-white" onClick={() => setTempo(deck, 0)} disabled={!loaded}>
+                Reset
+              </button>
+            </div>
           </div>
         </div>
       </div>
+      <PerformancePads deck={deck} color={color} />
     </section>
   )
 }
