@@ -3,6 +3,9 @@ import { persist } from 'zustand/middleware'
 import { decodeAudio, friendlyLoadError, looksLikeAudio } from '../audio/decode'
 import { getEngine, peekEngine, type AudioEngine, type DeckId } from '../audio/engine'
 import type { CrossfaderCurve } from '../audio/crossfader'
+import type { LoopRegion } from '../audio/deck'
+import { DEFAULT_FX, type FxSettings } from '../audio/fx'
+import { beatAt, beatPeriod, timeOfBeat } from '../analysis/grid'
 import { peaksFromBuffer, type Peaks } from '../audio/peaks'
 import type { TrackAnalysis } from '../analysis/analyze'
 import type { BandWaveform } from '../analysis/bands'
@@ -36,7 +39,16 @@ export interface DeckState {
   gridEdited: boolean
   keyName: string | null // e.g. "Am"
   camelot: string | null
+  hotCues: (number | null)[]
+  loop: LoopRegion | null
+  /** Pending loop-in point, waiting for loop out. */
+  loopInPoint: number | null
+  /** Selected beat-loop length. */
+  loopBeats: number
 }
+
+export const HOT_CUE_COUNT = 8
+export const LOOP_BEAT_CHOICES = [0.25, 0.5, 1, 2, 4, 8, 16, 32]
 
 export interface ChannelSettings {
   trimDb: number
@@ -53,6 +65,15 @@ export interface MixerSettings {
   curve: CrossfaderCurve
   master: number
   channels: Record<DeckId, ChannelSettings>
+  fx: Record<DeckId, FxSettings>
+}
+
+export interface OutputSettings {
+  masterDevice: string
+  headphoneDevice: string | null
+  /** 0 = cue only, 1 = master only. */
+  headphoneMix: number
+  headphoneVolume: number
 }
 
 export interface LibraryTrack {
@@ -71,6 +92,7 @@ const emptyDeck = (): DeckState => ({
   cuePoint: 0, tempoPct: 0, tempoRange: 8, error: null,
   fileId: null, analysis: 'none', bpm: 0, detectedBpm: 0, firstBeat: 0, bpmConfidence: 0,
   gridEdited: false, keyName: null, camelot: null,
+  hotCues: Array(HOT_CUE_COUNT).fill(null), loop: null, loopInPoint: null, loopBeats: 4,
 })
 
 const defaultChannel = (): ChannelSettings => ({ trimDb: 0, low: 0, mid: 0, high: 0, filter: 0, volume: 0.8, cue: false })
@@ -78,7 +100,10 @@ const defaultChannel = (): ChannelSettings => ({ trimDb: 0, low: 0, mid: 0, high
 export const defaultMixer = (): MixerSettings => ({
   crossfader: 0.5, curve: 'smooth', master: 0.8,
   channels: { A: defaultChannel(), B: defaultChannel() },
+  fx: { A: { ...DEFAULT_FX }, B: { ...DEFAULT_FX } },
 })
+
+export const defaultOutputs = (): OutputSettings => ({ masterDevice: 'default', headphoneDevice: null, headphoneMix: 0.2, headphoneVolume: 0.8 })
 
 export type MobileTab = 'A' | 'mixer' | 'B' | 'library'
 
@@ -113,6 +138,19 @@ interface AppState {
   setMaster: (v: number) => void
   setChannel: (deck: DeckId, patch: Partial<ChannelSettings>) => void
   setMobileTab: (t: MobileTab) => void
+  hotCue: (deck: DeckId, slot: number) => void
+  clearHotCue: (deck: DeckId, slot: number) => void
+  beatLoop: (deck: DeckId, beats?: number) => void
+  setLoopBeats: (deck: DeckId, beats: number) => void
+  loopIn: (deck: DeckId) => void
+  loopOut: (deck: DeckId) => void
+  toggleLoop: (deck: DeckId) => void
+  resizeLoop: (deck: DeckId, factor: number) => void
+  bend: (deck: DeckId, amount: number) => void
+  brake: (deck: DeckId, seconds?: number) => void
+  setFx: (deck: DeckId, patch: Partial<FxSettings>) => void
+  outputs: OutputSettings
+  setOutputs: (patch: Partial<OutputSettings>) => void
   toast: (text: string, kind?: 'info' | 'error') => void
   dismissToast: (id: number) => void
 }
@@ -135,6 +173,7 @@ function applyMixer(engine: AudioEngine, m: MixerSettings): void {
     s.setFilter(c.filter)
     s.setFader(c.volume, true)
     s.setCue(c.cue)
+    s.fx.set(m.fx[id])
   }
 }
 
@@ -146,7 +185,25 @@ export const useApp = create<AppState>()(
 
       const syncTransport = (id: DeckId) => {
         const d = peekEngine()?.decks[id]
-        if (d) patchDeck(id, { playing: d.playing, cuePoint: d.cuePoint })
+        if (d) patchDeck(id, { playing: d.playing, cuePoint: d.cuePoint, loop: d.loop })
+      }
+
+      /** Echo time and filter LFO follow the deck's playing tempo. */
+      const syncFxTempo = (id: DeckId) => {
+        const e = peekEngine()
+        const d = get().decks[id]
+        if (e) e.channels[id].fx.setTempo(d.bpm > 0 ? d.bpm * (1 + d.tempoPct / 100) : 0)
+      }
+
+      const grid = (id: DeckId) => {
+        const d = get().decks[id]
+        return d.bpm > 0 ? { bpm: d.bpm, firstBeat: d.firstBeat } : null
+      }
+
+      /** Snap to the nearest beat when the track has a grid. */
+      const quantize = (id: DeckId, t: number) => {
+        const g = grid(id)
+        return g ? Math.max(0, timeOfBeat(g, Math.round(beatAt(g, t)))) : t
       }
 
       const applyAnalysis = (deck: DeckId, a: TrackAnalysis, edits: Awaited<ReturnType<typeof getEdits>>) => {
@@ -160,6 +217,7 @@ export const useApp = create<AppState>()(
           keyName: key ? shortKeyName(key.tonic, key.mode) : null,
           camelot: key?.camelot ?? null,
         })
+        syncFxTempo(deck)
       }
 
       const analyse = async (deck: DeckId, token: number, bytes: ArrayBuffer, buffer: AudioBuffer) => {
@@ -173,6 +231,10 @@ export const useApp = create<AppState>()(
             player.cuePoint = edits.cuePoint
             player.seek(edits.cuePoint)
             patchDeck(deck, { cuePoint: edits.cuePoint })
+          }
+          if (edits.hotCues) {
+            const hc = Array.from({ length: HOT_CUE_COUNT }, (_, i) => edits.hotCues?.[i] ?? null)
+            patchDeck(deck, { hotCues: hc })
           }
           let a = await getAnalysis(fileId)
           if (!a || a.version !== ANALYSIS_VERSION) {
@@ -208,7 +270,7 @@ export const useApp = create<AppState>()(
             const engine = await getEngine()
             applyMixer(engine, get().mixer)
             for (const id of ['A', 'B'] as DeckId[]) {
-              engine.decks[id].onEnded(() => syncTransport(id))
+              engine.decks[id].onStop(() => syncTransport(id))
             }
             set({ audioReady: true, audioError: null })
           } catch (e) {
@@ -291,13 +353,17 @@ export const useApp = create<AppState>()(
           syncTransport(deck)
         },
         seek(deck, seconds) {
-          peekEngine()?.decks[deck].seek(seconds)
+          const d = peekEngine()?.decks[deck]
+          if (!d) return
+          d.seek(seconds)
+          if (get().decks[deck].loop?.active && !d.loop?.active) syncTransport(deck)
         },
         setTempo(deck, pct) {
           const range = get().decks[deck].tempoRange
           const v = Math.min(range, Math.max(-range, pct))
           peekEngine()?.decks[deck].setRate(1 + v / 100)
           patchDeck(deck, { tempoPct: v })
+          syncFxTempo(deck)
         },
         setTempoRange(deck, range) {
           patchDeck(deck, { tempoRange: range })
@@ -313,6 +379,7 @@ export const useApp = create<AppState>()(
         setBpm(deck, bpm) {
           const d = get().decks[deck]
           if (!(bpm >= 20 && bpm <= 400) || d.status !== 'ready') return
+          setTimeout(() => syncFxTempo(deck), 0)
           const pivot = peekEngine()?.decks[deck].position ?? 0
           const g = d.bpm > 0 ? rescaleGrid({ bpm: d.bpm, firstBeat: d.firstBeat }, bpm, pivot) : { bpm, firstBeat: 0 }
           saveGrid(deck, Math.round(bpm * 100) / 100, g.firstBeat)
@@ -338,6 +405,100 @@ export const useApp = create<AppState>()(
           })
         },
 
+        hotCue(deck, slot) {
+          const p = peekEngine()?.decks[deck]
+          const d = get().decks[deck]
+          if (!p?.buffer || d.status !== 'ready') return
+          const at = d.hotCues[slot]
+          if (at === null || at === undefined) {
+            const hotCues = d.hotCues.slice()
+            hotCues[slot] = p.position
+            patchDeck(deck, { hotCues })
+            if (d.fileId) void patchEdits(d.fileId, { hotCues })
+          } else {
+            p.seek(at)
+            if (!p.playing) p.cuePoint = at
+            syncTransport(deck)
+          }
+        },
+        clearHotCue(deck, slot) {
+          const d = get().decks[deck]
+          const hotCues = d.hotCues.slice()
+          hotCues[slot] = null
+          patchDeck(deck, { hotCues })
+          if (d.fileId) void patchEdits(d.fileId, { hotCues })
+        },
+        beatLoop(deck, beats) {
+          const p = peekEngine()?.decks[deck]
+          const d = get().decks[deck]
+          const g = grid(deck)
+          if (!p?.buffer) return
+          if (!g) { get().toast('Beat loops need a BPM. Wait for analysis or type the BPM.', 'error'); return }
+          const n = beats ?? d.loopBeats
+          const startBeat = Math.floor(beatAt(g, p.position) + 1e-6)
+          const start = Math.max(0, timeOfBeat(g, startBeat))
+          p.setLoop(start, start + n * beatPeriod(g))
+          patchDeck(deck, { loopBeats: n })
+          syncTransport(deck)
+        },
+        setLoopBeats(deck, beats) {
+          patchDeck(deck, { loopBeats: beats })
+          if (get().decks[deck].loop?.active) get().beatLoop(deck, beats)
+        },
+        loopIn(deck) {
+          const p = peekEngine()?.decks[deck]
+          if (!p?.buffer) return
+          const t = quantize(deck, p.position)
+          // Remember the in point; the loop starts when OUT is pressed.
+          p.clearLoop()
+          patchDeck(deck, { loop: null, loopInPoint: t })
+        },
+        loopOut(deck) {
+          const p = peekEngine()?.decks[deck]
+          const start = get().decks[deck].loopInPoint
+          if (!p?.buffer || start === null) return
+          const end = quantize(deck, p.position)
+          if (end - start < 0.05) { get().toast('Loop out must come after loop in.', 'error'); return }
+          p.setLoop(start, end)
+          patchDeck(deck, { loopInPoint: null })
+          syncTransport(deck)
+        },
+        toggleLoop(deck) {
+          const p = peekEngine()?.decks[deck]
+          if (!p?.buffer) return
+          const l = p.loop
+          if (l?.active) p.exitLoop()
+          else if (l) p.reloop()
+          else { get().beatLoop(deck); return }
+          syncTransport(deck)
+        },
+        resizeLoop(deck, factor) {
+          const p = peekEngine()?.decks[deck]
+          const l = p?.loop
+          if (!p || !l) return
+          const len = (l.end - l.start) * factor
+          if (len < 0.02 || l.start + len > p.duration) return
+          p.setLoop(l.start, l.start + len)
+          const g = grid(deck)
+          if (g) patchDeck(deck, { loopBeats: Math.round((len / beatPeriod(g)) * 1000) / 1000 })
+          syncTransport(deck)
+        },
+        bend(deck, amount) {
+          peekEngine()?.decks[deck].setBend(amount)
+        },
+        brake(deck, seconds = 1) {
+          const p = peekEngine()?.decks[deck]
+          if (!p?.playing) return
+          p.brake(seconds)
+        },
+        setFx(deck, patch) {
+          peekEngine()?.channels[deck].fx.set(patch)
+          set((s) => ({ mixer: { ...s.mixer, fx: { ...s.mixer.fx, [deck]: { ...s.mixer.fx[deck], ...patch } } } }))
+        },
+        outputs: defaultOutputs(),
+        setOutputs(patch) {
+          set((s) => ({ outputs: { ...s.outputs, ...patch } }))
+        },
         setCrossfader(v) {
           peekEngine()?.setCrossfader(v)
           set((s) => ({ mixer: { ...s.mixer, crossfader: v } }))
@@ -388,19 +549,26 @@ export const useApp = create<AppState>()(
       // Only lightweight settings are persisted; tracks and audio never are.
       partialize: (s) => ({
         mixer: s.mixer,
+        outputs: s.outputs,
         decks: {
           A: { tempoRange: s.decks.A.tempoRange },
           B: { tempoRange: s.decks.B.tempoRange },
         },
       }),
       merge: (persisted, current) => {
-        const p = persisted as { mixer?: MixerSettings; decks?: Record<DeckId, { tempoRange?: number }> } | undefined
-        const mixer = p?.mixer
-          ? { ...current.mixer, ...p.mixer, channels: { A: { ...current.mixer.channels.A, ...p.mixer.channels?.A }, B: { ...current.mixer.channels.B, ...p.mixer.channels?.B } } }
+        const p = persisted as { mixer?: Partial<MixerSettings>; outputs?: Partial<OutputSettings>; decks?: Record<DeckId, { tempoRange?: number }> } | undefined
+        const pm = p?.mixer
+        const mixer: MixerSettings = pm
+          ? {
+              ...current.mixer, ...pm,
+              channels: { A: { ...current.mixer.channels.A, ...pm.channels?.A }, B: { ...current.mixer.channels.B, ...pm.channels?.B } },
+              fx: { A: { ...current.mixer.fx.A, ...pm.fx?.A, on: false }, B: { ...current.mixer.fx.B, ...pm.fx?.B, on: false } },
+            }
           : current.mixer
         return {
           ...current,
           mixer,
+          outputs: { ...current.outputs, ...p?.outputs },
           decks: {
             A: { ...current.decks.A, tempoRange: p?.decks?.A?.tempoRange ?? 8 },
             B: { ...current.decks.B, tempoRange: p?.decks?.B?.tempoRange ?? 8 },

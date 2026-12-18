@@ -85,7 +85,7 @@ describe('DeckPlayer transport', () => {
 
   it('reports the natural end of a track', () => {
     let ended = 0
-    deck.onEnded(() => ended++)
+    deck.onStop((reason) => { if (reason === 'end') ended++ })
     deck.play()
     ctx.currentTime = 100
     ctx.sources.at(-1)!.onended!()
@@ -100,5 +100,87 @@ describe('DeckPlayer transport', () => {
     deck.eject()
     deck.play()
     expect(deck.playing).toBe(false)
+  })
+})
+
+describe('DeckPlayer loops', () => {
+  it('wraps the playhead inside an active loop', () => {
+    deck.seek(10)
+    deck.play()
+    deck.setLoop(10, 12)
+    ctx.currentTime = 5 // 5 s of play = 2.5 loops
+    expect(deck.position).toBeCloseTo(11)
+    const src = ctx.sources.at(-1)!
+    expect(src.loop).toBe(true)
+    expect(src.loopStart).toBe(10)
+    expect(src.loopEnd).toBe(12)
+  })
+
+  it('exiting a loop continues from the wrapped position', () => {
+    deck.seek(10)
+    deck.play()
+    deck.setLoop(10, 12)
+    ctx.currentTime = 5
+    deck.exitLoop()
+    expect(deck.position).toBeCloseTo(11)
+    expect(ctx.sources.at(-1)!.loop).toBe(false)
+    ctx.currentTime = 7
+    expect(deck.position).toBeCloseTo(13)
+  })
+
+  it('reloop jumps back to the loop start', () => {
+    deck.setLoop(20, 24)
+    deck.exitLoop()
+    deck.seek(50)
+    deck.reloop()
+    expect(deck.position).toBe(20)
+    expect(deck.loop?.active).toBe(true)
+  })
+
+  it('seeking outside the loop releases it but keeps the points', () => {
+    deck.setLoop(20, 24)
+    deck.seek(60)
+    expect(deck.loop).toEqual({ start: 20, end: 24, active: false })
+  })
+
+  it('setting a loop elsewhere jumps into it', () => {
+    deck.seek(5)
+    deck.setLoop(30, 32)
+    expect(deck.position).toBe(30)
+  })
+
+  it('ignores loops shorter than 10 ms', () => {
+    deck.setLoop(10, 10.005)
+    expect(deck.loop).toBeNull()
+  })
+})
+
+describe('DeckPlayer bend and brake', () => {
+  it('pitch bend speeds up without breaking position continuity', () => {
+    deck.play()
+    ctx.currentTime = 2
+    deck.setBend(0.04)
+    expect(deck.position).toBeCloseTo(2)
+    ctx.currentTime = 3
+    expect(deck.position).toBeCloseTo(3.04)
+    deck.setBend(0)
+    ctx.currentTime = 4
+    expect(deck.position).toBeCloseTo(4.04)
+  })
+
+  it('brake integrates a linear slow-down and reports a brake stop', () => {
+    const reasons: string[] = []
+    deck.onStop((r) => reasons.push(r))
+    deck.seek(10)
+    deck.play()
+    deck.brake(2)
+    ctx.currentTime = 1
+    expect(deck.position).toBeCloseTo(10 + 1 - 1 / 4) // r0 (t - t^2 / 2T)
+    ctx.currentTime = 2
+    expect(deck.position).toBeCloseTo(11) // r0 * T / 2
+    ctx.sources.at(-1)!.onended!()
+    expect(deck.playing).toBe(false)
+    expect(deck.position).toBeCloseTo(11)
+    expect(reasons).toEqual(['brake'])
   })
 })

@@ -2,12 +2,13 @@ import { useState } from 'react'
 import { DeckPanel } from './components/DeckPanel'
 import { DECK_COLORS } from './lib/deckColors'
 import { LibraryPanel } from './components/LibraryPanel'
+import { AudioSettings } from './components/AudioSettings'
 import { MixerPanel } from './components/MixerPanel'
 import { SHORTCUT_HELP, useKeyboardShortcuts } from './hooks/useKeyboardShortcuts'
 import { useMediaQuery } from './hooks/useMediaQuery'
 import { useApp, type MobileTab } from './state/store'
 
-function Header({ onHelp }: { onHelp: () => void }) {
+function Header({ onHelp, onAudio }: { onHelp: () => void; onAudio: () => void }) {
   const ready = useApp((s) => s.audioReady)
   return (
     <header className="flex items-center gap-3 border-b border-ink-700 bg-ink-900 px-4 py-2.5">
@@ -16,7 +17,7 @@ function Header({ onHelp }: { onHelp: () => void }) {
           <circle cx="11" cy="16" r="9" fill="none" stroke={DECK_COLORS.A} strokeWidth="3" />
           <circle cx="21" cy="16" r="9" fill="none" stroke={DECK_COLORS.B} strokeWidth="3" />
         </svg>
-        <span className="text-base font-bold tracking-tight text-white">OpenDeck</span>
+        <span className="hidden text-base font-bold tracking-tight text-white sm:inline">OpenDeck</span>
       </div>
       <div role="tablist" aria-label="Mode" className="ml-2 flex rounded-lg bg-ink-800 p-0.5 text-xs">
         <button role="tab" aria-selected="true" className="rounded-md bg-ink-600 px-2.5 py-1 font-semibold text-white">Full DJ</button>
@@ -27,6 +28,9 @@ function Header({ onHelp }: { onHelp: () => void }) {
         <span className={`h-2 w-2 rounded-full ${ready ? 'bg-emerald-400' : 'bg-ink-600'}`} />
         {ready ? 'Audio on' : 'Audio off'}
       </span>
+      <button onClick={onAudio} disabled={!ready} data-testid="open-audio-settings" className="rounded-md border border-ink-600 px-2.5 py-1 text-xs text-ink-200 hover:bg-ink-700 disabled:opacity-40" title="Output devices and headphone cue">
+        Audio
+      </button>
       <button onClick={onHelp} className="hidden rounded-md border border-ink-600 px-2.5 py-1 text-xs text-ink-200 hover:bg-ink-700 sm:inline-block" title="Keyboard shortcuts">
         Shortcuts
       </button>
@@ -99,12 +103,13 @@ export default function App() {
   const tab = useApp((s) => s.mobileTab)
   const setTab = useApp((s) => s.setMobileTab)
   const [help, setHelp] = useState(false)
+  const [audio, setAudio] = useState(false)
   const desktop = useMediaQuery('(min-width: 1024px)')
   const show = (t: MobileTab) => (tab === t ? 'flex' : 'hidden')
 
   return (
     <div className="flex h-full flex-col">
-      <Header onHelp={() => setHelp(true)} />
+      <Header onHelp={() => setHelp(true)} onAudio={() => setAudio(true)} />
       {desktop ? (
         /* Desktop and tablet landscape: decks either side of the mixer, library below. */
         <main className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-3" data-testid="layout-desktop">
@@ -139,6 +144,7 @@ export default function App() {
       <StartOverlay />
       <Toasts />
       {help && <HelpDialog onClose={() => setHelp(false)} />}
+      {audio && <AudioSettings onClose={() => setAudio(false)} />}
     </div>
   )
 }

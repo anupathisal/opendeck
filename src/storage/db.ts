@@ -6,6 +6,8 @@ export interface TrackEdits {
   bpm?: number
   firstBeat?: number
   cuePoint?: number
+  /** 8 hot cue slots, null = empty. */
+  hotCues?: (number | null)[]
 }
 
 interface OpenDeckDB extends DBSchema {
