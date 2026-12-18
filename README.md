@@ -2,8 +2,8 @@
 
 An open-source, local-first two-deck DJ studio that runs in your browser.
 
-> **Status: early development (Milestones 1 to 6 of 10).** Local-file playback, the mixer, waveforms, BPM, beat grids, key estimation, hot cues, loops, effects, brake, headphone cueing, beat sync, key lock, the library with playlists, favourites and history, Smart Queue and Automix work today.
-> YouTube Mode, the installable app and the final release docs are on the roadmap below and are **not** built yet.
+> **Status: early development (Milestones 1 to 7 of 10).** Local-file playback, the mixer, waveforms, BPM, beat grids, key estimation, hot cues, loops, effects, brake, headphone cueing, beat sync, key lock, the library with playlists, favourites and history, Smart Queue, Automix and YouTube Mode work today.
+> The installable app, iPhone tuning and the final release docs are on the roadmap below and are **not** built yet.
 
 ## What works now
 
@@ -37,7 +37,13 @@ An open-source, local-first two-deck DJ studio that runs in your browser.
 ## Two modes
 
 - **Full DJ Mode** uses your own audio files and the Web Audio API. All mixing features live here.
-- **YouTube Mode** (Milestone 7) will drive official, visible YouTube embedded players only. YouTube's policies forbid modifying or separating video audio, so YouTube Mode has no EQ, effects, sync or crossfade mixing.
+- **YouTube Mode** plays videos in two official, always-visible YouTube embedded players (at least 200 × 200 px). YouTube's policies forbid separating or modifying a video's audio, so OpenDeck never touches it: there is no EQ, effects, beat sync, key lock, Automix or recording here. What you get:
+  - Paste a YouTube link into player A or B (no key needed), or search YouTube with your own free API key ([how to get one](docs/youtube-api-key.md)). The key stays in your browser and goes only to Google.
+  - Play / pause and volume per player, and a **volume balance** with 4-second *Fade to A / B* buttons that move each player's own volume control.
+  - Save videos for later. Saved details are refreshed or deleted after 30 days, as YouTube's developer policies require.
+  - Switching back to Full DJ Mode removes the players, so nothing plays hidden in the background.
+
+Switch modes with the **DJ / YouTube** tabs in the header.
 
 ## Develop
 
@@ -52,6 +58,8 @@ npm run test:e2e     # browser + audio-output tests (Playwright)
 npm run build        # production build in dist/
 ```
 
+Optional settings go in `.env.local` (copy `.env.example`); see [docs/youtube-api-key.md](docs/youtube-api-key.md).
+
 If you already have Chrome installed you can skip the Playwright browser download with `CHROME_PATH=/path/to/chrome npm run test:e2e`.
 
 ## How analysis works
@@ -64,7 +72,7 @@ All in-house TypeScript under `src/analysis/`, MIT licensed, no AGPL or GPL code
 
 ## How audio is tested
 
-`tests/e2e/audio-output.spec.ts` renders the real engine in an `OfflineAudioContext` inside Chromium and measures the samples: bit-exact playback through a neutral channel, sample-accurate seek, pause and resume continuity, crossfader isolation (below -60 dB), EQ kills and filters (at least 20 dB), trim and fader levels, and tempo timing. `tests/e2e/performance-audio.spec.ts` does the same for Milestone 4: loops repeat the exact samples, exiting a loop continues forward, the brake ramps the speed to zero and falls silent, echo repeats land on the beat and decay by the feedback amount, reverb leaves a tail only when on, the filter effect cuts 5 kHz by more than 12 dB, and the cue send reaches the headphone bus before the fader and crossfader. `tests/e2e/sync-audio.spec.ts` covers Milestone 5: key lock keeps a 440 Hz tone at 440 Hz at +8 % tempo, passes the track through unchanged at normal speed, keeps beats within 10 ms with no drift over 20 s, sync lines beats up to the sample (within 10 ms with key lock), and the brake still works with key lock on. `tests/e2e/automix-audio.spec.ts` covers Milestone 6: the automated crossfade is equal-power and exactly on schedule, and a beatmatched transition starts the new song on the beat (within 0.1 ms), keeps every beat together and swaps the bass half-way. `tests/e2e/library.spec.ts` runs Automix end to end in real time from the Smart Queue (beats within 3 ms during the mix), and checks that the library, favourites, playlists and history survive a reload. `tests/e2e/app.spec.ts` checks real-time output through the master meter.
+`tests/e2e/audio-output.spec.ts` renders the real engine in an `OfflineAudioContext` inside Chromium and measures the samples: bit-exact playback through a neutral channel, sample-accurate seek, pause and resume continuity, crossfader isolation (below -60 dB), EQ kills and filters (at least 20 dB), trim and fader levels, and tempo timing. `tests/e2e/performance-audio.spec.ts` does the same for Milestone 4: loops repeat the exact samples, exiting a loop continues forward, the brake ramps the speed to zero and falls silent, echo repeats land on the beat and decay by the feedback amount, reverb leaves a tail only when on, the filter effect cuts 5 kHz by more than 12 dB, and the cue send reaches the headphone bus before the fader and crossfader. `tests/e2e/sync-audio.spec.ts` covers Milestone 5: key lock keeps a 440 Hz tone at 440 Hz at +8 % tempo, passes the track through unchanged at normal speed, keeps beats within 10 ms with no drift over 20 s, sync lines beats up to the sample (within 10 ms with key lock), and the brake still works with key lock on. `tests/e2e/automix-audio.spec.ts` covers Milestone 6: the automated crossfade is equal-power and exactly on schedule, and a beatmatched transition starts the new song on the beat (within 0.1 ms), keeps every beat together and swaps the bass half-way. `tests/e2e/library.spec.ts` runs Automix end to end in real time from the Smart Queue (beats within 3 ms during the mix), and checks that the library, favourites, playlists and history survive a reload. `tests/e2e/app.spec.ts` checks real-time output through the master meter. `tests/e2e/youtube.spec.ts` checks YouTube Mode in the browser with a stand-in for YouTube's player script and recorded-shape Data API answers (the test machine cannot reach youtube.com): the key only ever goes to `www.googleapis.com`, search words are sent as typed, non-embeddable videos are left out, players stay visible and at least 200 px on desktop and phone, errors are explained, the balance drives each player's own volume, and leaving the mode destroys both players. Live YouTube playback is checked by hand with a real key.
 
 ## Roadmap
 
@@ -74,7 +82,7 @@ All in-house TypeScript under `src/analysis/`, MIT licensed, no AGPL or GPL code
 4. Hot cues, loops, effects (echo, reverb, filter), brake, headphone cue output (done)
 5. Sync: tempo match, phase alignment, pitch bend, key lock (done)
 6. Automix (basic, beatmatched, intelligent), Smart Queue, playlists, history, favourites (done)
-7. YouTube search and compliant embedded playback
+7. YouTube search and compliant embedded playback (done)
 8. PWA install and desktop packaging evaluation
 9. iPhone optimisation and testing
 10. Documentation, security review and open-source release

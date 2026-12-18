@@ -7,6 +7,25 @@ import { MixerPanel } from './components/MixerPanel'
 import { SHORTCUT_HELP, useKeyboardShortcuts } from './hooks/useKeyboardShortcuts'
 import { useMediaQuery } from './hooks/useMediaQuery'
 import { useApp, type MobileTab } from './state/store'
+import { useYouTube } from './youtube/store'
+import { YouTubeMode } from './components/YouTubeMode'
+
+function ModeSwitch() {
+  const mode = useYouTube((s) => s.mode)
+  const setMode = useYouTube((s) => s.setMode)
+  const tab = (id: 'dj' | 'youtube', label: string, title: string) => (
+    <button role="tab" aria-selected={mode === id} onClick={() => setMode(id)} data-testid={`mode-${id}`} title={title}
+      className={`rounded-md px-2.5 py-1 ${mode === id ? 'bg-ink-600 font-semibold text-white' : 'text-ink-400 hover:text-white'}`}>
+      {label}
+    </button>
+  )
+  return (
+    <div role="tablist" aria-label="Mode" className="ml-2 flex rounded-lg bg-ink-800 p-0.5 text-xs">
+      {tab('dj', 'Full DJ', 'Full DJ Mode: your own music files, with mixing, sync and effects')}
+      {tab('youtube', 'YouTube', 'YouTube Mode: two official YouTube players, no audio processing')}
+    </div>
+  )
+}
 
 function Header({ onHelp, onAudio }: { onHelp: () => void; onAudio: () => void }) {
   const ready = useApp((s) => s.audioReady)
@@ -19,10 +38,7 @@ function Header({ onHelp, onAudio }: { onHelp: () => void; onAudio: () => void }
         </svg>
         <span className="hidden text-base font-bold tracking-tight text-white sm:inline">OpenDeck</span>
       </div>
-      <div role="tablist" aria-label="Mode" className="ml-2 flex rounded-lg bg-ink-800 p-0.5 text-xs">
-        <button role="tab" aria-selected="true" className="rounded-md bg-ink-600 px-2.5 py-1 font-semibold text-white">Full DJ</button>
-        <button role="tab" aria-selected="false" disabled className="px-2.5 py-1 text-ink-400" title="YouTube Mode arrives in Milestone 7">YouTube</button>
-      </div>
+      <ModeSwitch />
       <div className="flex-1" />
       <span className="flex shrink-0 items-center gap-1.5 text-xs text-ink-400" data-testid="audio-status">
         <span className={`h-2 w-2 rounded-full ${ready ? 'bg-emerald-400' : 'bg-ink-600'}`} />
@@ -42,7 +58,8 @@ function StartOverlay() {
   const ready = useApp((s) => s.audioReady)
   const err = useApp((s) => s.audioError)
   const start = useApp((s) => s.startAudio)
-  if (ready) return null
+  const mode = useYouTube((s) => s.mode)
+  if (ready || mode === 'youtube') return null
   return (
     <div className="fixed inset-0 z-40 grid place-items-center bg-ink-950/85 p-6 backdrop-blur-sm">
       <div className="max-w-sm rounded-2xl border border-ink-700 bg-ink-900 p-6 text-center">
@@ -54,6 +71,9 @@ function StartOverlay() {
           Start audio
         </button>
         {err && <p className="mt-3 text-sm text-red-400">{err}</p>}
+        <button data-testid="start-youtube" onClick={() => useYouTube.getState().setMode('youtube')} className="mt-3 w-full rounded-xl border border-ink-600 py-2.5 text-sm font-semibold text-ink-200 hover:bg-ink-800">
+          Use YouTube Mode instead
+        </button>
         <p className="mt-4 text-xs text-ink-400">On iPhone, keep OpenDeck on screen: iOS pauses web audio in the background.</p>
       </div>
     </div>
@@ -106,11 +126,14 @@ export default function App() {
   const [audio, setAudio] = useState(false)
   const desktop = useMediaQuery('(min-width: 1024px)')
   const show = (t: MobileTab) => (tab === t ? 'flex' : 'hidden')
+  const mode = useYouTube((s) => s.mode)
 
   return (
     <div className="flex h-full flex-col">
       <Header onHelp={() => setHelp(true)} onAudio={() => setAudio(true)} />
-      {desktop ? (
+      {mode === 'youtube' ? (
+        <YouTubeMode />
+      ) : desktop ? (
         /* Desktop and tablet landscape: decks either side of the mixer, library below. */
         <main className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-3" data-testid="layout-desktop">
           <div className="grid grid-cols-[1fr_auto_1fr] gap-3">
