@@ -353,7 +353,7 @@ export const useApp = create<AppState>()(
         const mp = e.decks[m]
         if (!sp.playing || !mp.playing || sp.isBraking || mp.isBraking) return
         const { multiple } = syncTempo(s.bpm, playingBpm(m))
-        alignBeats(mp, { bpm: md.bpm, firstBeat: md.firstBeat }, sp, { bpm: s.bpm, firstBeat: s.firstBeat }, multiple)
+        alignBeats(mp, { bpm: md.bpm, firstBeat: md.firstBeat }, sp, { bpm: s.bpm, firstBeat: s.firstBeat }, multiple, e.ctx.currentTime)
         syncTransport(deck)
       }
 

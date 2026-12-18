@@ -18,9 +18,10 @@ const phaseErrorMs = (page: Page) =>
     const { phaseErrorMs } = await import('/src/audio/sync.ts')
     const e = (window as any).__opendeck.engine
     const s = useApp.getState().decks
+    const t = e.ctx.currentTime
     return phaseErrorMs(
-      e.decks.A.position, { bpm: s.A.bpm, firstBeat: s.A.firstBeat }, e.decks.A.rate,
-      e.decks.B.position, { bpm: s.B.bpm, firstBeat: s.B.firstBeat },
+      e.decks.A.positionAt(t), { bpm: s.A.bpm, firstBeat: s.A.firstBeat }, e.decks.A.rate,
+      e.decks.B.positionAt(t), { bpm: s.B.bpm, firstBeat: s.B.firstBeat },
     )
   })
 
