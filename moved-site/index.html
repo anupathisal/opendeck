@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenDeck has moved</title>
+<link rel="canonical" href="https://opendeck-pro.pages.dev/">
+<link rel="icon" href="/opendeck/favicon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#0b0d12">
+<noscript><meta http-equiv="refresh" content="0; url=https://opendeck-pro.pages.dev/"></noscript>
+<style>
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0b0d12; color: #e8eaf0; font: 17px/1.5 system-ui, sans-serif }
+  main { max-width: 27rem; padding: 1.5rem }
+  h1 { font-size: 1.7rem; line-height: 1.2; margin: 1rem 0 .5rem }
+  p { margin: .75rem 0; color: #b8bfcc }
+  a { display: inline-block; margin-top: .75rem; padding: .7rem 1.2rem; border-radius: .5rem; background: #fff; color: #0b0d12; font-weight: 600; text-decoration: none }
+  a:focus-visible { outline: 3px solid #22d3ee; outline-offset: 3px }
+</style>
+</head>
+<body>
+<main>
+  <img src="/opendeck/favicon.svg" width="56" height="56" alt="">
+  <h1>OpenDeck has moved</h1>
+  <div id="saved" hidden>
+    <p>Songs, playlists and settings you saved here don’t move with it. Add your songs again from your device at the new address.</p>
+    <p>If you installed OpenDeck as an app, remove the old one and install it again from there.</p>
+  </div>
+  <a href="https://opendeck-pro.pages.dev/">Open OpenDeck</a>
+</main>
+<script>
+  // Everyone goes straight to the new address, except people with songs saved in
+  // this browser: they first read that those songs stay behind.
+  (async () => {
+    const go = () => location.replace('https://opendeck-pro.pages.dev/')
+    const savedSongs = async () => {
+      const list = await indexedDB.databases()
+      if (!list.some((d) => d.name === 'opendeck')) return 0
+      return new Promise((resolve, reject) => {
+        const open = indexedDB.open('opendeck')
+        open.onerror = () => reject(open.error)
+        open.onsuccess = () => {
+          const db = open.result
+          if (!db.objectStoreNames.contains('tracks')) { db.close(); return resolve(0) }
+          const count = db.transaction('tracks').objectStore('tracks').count()
+          count.onsuccess = () => { db.close(); resolve(count.result) }
+          count.onerror = () => { db.close(); reject(count.error) }
+        }
+      })
+    }
+    try {
+      const timeout = new Promise((resolve) => setTimeout(resolve, 2000, 0))
+      if (await Promise.race([savedSongs(), timeout])) document.getElementById('saved').hidden = false
+      else go()
+    } catch { go() }
+  })()
+</script>
+</body>
+</html>
