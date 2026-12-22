@@ -2,7 +2,7 @@
 
 An open-source, local-first two-deck DJ studio that runs in your browser.
 
-**Version 1.0.0.** Try it at **<https://anupathisal.github.io/opendeck/>**, or install it as an app on your phone or computer. Your music never leaves your device.
+**OpenDeck now lives at <https://opendeck-pro.pages.dev/>**, with a free version and paid Pro features. This repository is OpenDeck 1.0, which stays free and open source (MIT): run it yourself with the steps below. Your music never leaves your device.
 
 - **Full DJ Mode** mixes your own music files: waveforms, BPM, key, beat sync, key lock, EQ, effects, hot cues, loops, headphone cue, and Automix with a Smart Queue that keeps the beat going.
 - **YouTube Mode** plays YouTube videos in two official players with a volume fade (no audio processing, as YouTube requires).
@@ -38,7 +38,7 @@ An open-source, local-first two-deck DJ studio that runs in your browser.
 
 ## Use it online
 
-OpenDeck is published at **<https://anupathisal.github.io/opendeck/>** every time `main` changes (`.github/workflows/pages.yml`). Only the app's code is online: your music, library and YouTube key stay on your own device.
+OpenDeck is at **<https://opendeck-pro.pages.dev/>**. The old address, <https://anupathisal.github.io/opendeck/>, sends visitors there (`moved-site/`, published by `.github/workflows/pages.yml`). Your music, library and YouTube key stay on your own device.
 
 ## Install it as an app
 

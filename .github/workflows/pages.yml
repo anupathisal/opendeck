@@ -1,6 +1,6 @@
 name: Publish to GitHub Pages
-# Builds OpenDeck and puts it online at https://anupathisal.github.io/opendeck/
-# every time main changes. Only the app's code is published: no music, no keys.
+# OpenDeck now lives at https://opendeck-pro.pages.dev/. This publishes moved-site/ at
+# https://anupathisal.github.io/opendeck/, which sends visitors there.
 on:
   push:
     branches: [main]
@@ -17,17 +17,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - run: npm run build
-        env:
-          BASE_PATH: /opendeck/
       - uses: actions/upload-pages-artifact@v4
         with:
-          path: dist
+          path: moved-site
   deploy:
     needs: build
     runs-on: ubuntu-latest

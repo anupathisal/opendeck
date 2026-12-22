@@ -4,7 +4,7 @@
 
 Please report security problems privately through GitHub: open the repository's **Security** tab and choose **Report a vulnerability**. Do not open a public issue for them. We aim to reply within 7 days.
 
-Supported version: the latest release on `main` (the site at https://anupathisal.github.io/opendeck/ is always built from it).
+Supported version: the latest release on `main` (OpenDeck 1.0, which you can run yourself; the app at https://opendeck-pro.pages.dev/ is a separate version).
 
 ## How OpenDeck is built to be safe
 

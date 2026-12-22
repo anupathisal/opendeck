@@ -4,6 +4,8 @@ All notable changes to OpenDeck. The format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+- The public site moved to <https://opendeck-pro.pages.dev/>. The old address sends visitors there.
+
 ## [1.0.0] - 2026-12-18
 
 First public release.
